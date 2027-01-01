@@ -11,6 +11,7 @@ KEY_FILE = Path(__file__).resolve().parents[3] / "data/launcher01/deepseek.dpapi
 def _valid(key):
     return isinstance(key, str) and key.isascii() and key.isprintable() and (
         key.startswith("sk-") and 12 <= len(key) <= 256 and " " not in key
+        and not key.startswith(("sk-proj-", "sk-svcacct-", "sk-admin-", "sk-ant-"))
     )
 
 
@@ -71,8 +72,19 @@ def catalog(empty):
     return empty
 
 
-def check_provider(config):
-    if (config.model != MODEL or (config.provider_name or config.binding) != "deepseek"
-            or str(config.effective_url or config.base_url or "").rstrip("/") not in (ORIGIN, ORIGIN + "/v1")
-            or config.get_api_key() != require_key() or config.extra_headers):
+def check_connection(key, url, headers):
+    if (headers or not isinstance(key, str) or key != require_key()
+            or url not in (ORIGIN, ORIGIN + "/", ORIGIN + "/v1", ORIGIN + "/v1/")):
         raise RuntimeError("本版本仅支持本机配置的 DeepSeek 官方接口。")
+
+
+def check_provider(config):
+    if (config.model != MODEL or config.binding != "deepseek"
+            or getattr(config, "provider_name", "deepseek") != "deepseek"
+            or getattr(config, "provider_mode", "standard") != "standard"
+            or getattr(config, "api_version", None)):
+        raise RuntimeError("本版本仅支持本机配置的 DeepSeek 官方接口。")
+    check_connection(config.api_key, config.base_url, config.extra_headers)
+    effective = getattr(config, "effective_url", None)
+    if effective and effective != config.base_url:
+        check_connection(config.api_key, effective, config.extra_headers)

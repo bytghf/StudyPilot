@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -53,6 +54,8 @@ class StudyTest(unittest.IsolatedAsyncioTestCase):
             return self.replies.pop(0)
 
         def local_client(**kwargs):
+            self.assertIs(kwargs["trust_env"], False)
+            self.assertIs(kwargs["follow_redirects"], False)
             return original(transport=httpx.MockTransport(send), **kwargs)
         self.enterContext(patch.object(tutor.httpx, "AsyncClient", local_client))
 
@@ -68,8 +71,8 @@ class StudyTest(unittest.IsolatedAsyncioTestCase):
     def test_settings(self):
         backend = FastAPI()
         backend.include_router(router)
-        client = TestClient(backend, base_url="http://127.0.0.1:8001", client=("127.0.0.1", 3000))
-        headers = {"origin": "http://127.0.0.1:3782", "x-studypilot": "local-key"}
+        client = TestClient(backend, base_url="http://127.0.0.1:8002", client=("127.0.0.1", 3000))
+        headers = {"origin": "http://127.0.0.1:3783", "x-studypilot": "local-key"}
         self.assertFalse(client.get("/deepseek").json()["configured"])
         self.assertEqual(client.put("/deepseek", json={"key": self.key}).status_code, 403)
         self.assertEqual(client.put("/deepseek", headers=headers, json={"key": "bad"}).status_code, 400)
@@ -104,6 +107,18 @@ class StudyTest(unittest.IsolatedAsyncioTestCase):
             await tutor.answer("题目")
         self.assertNotIn(self.key, str(caught.exception))
         self.assertEqual(len(self.requests), 1)
+
+    async def test_three_tasks_use_saved_key_without_following_redirects(self):
+        provider.save_key(self.key)
+        other = "sk-" + uuid4().hex
+        with patch.dict(os.environ, OPENAI_API_KEY=other, DEEPSEEK_API_KEY=other,
+                        OPENAI_BASE_URL="https://example.invalid"):
+            for mode in ({}, {"identify": True}, {"maintenance": True}):
+                self.replies.append(httpx.Response(307, headers={"Location": "https://example.invalid"}))
+                with self.assertRaises(RuntimeError):
+                    await tutor.answer("sample", **mode)
+        self.assertEqual(len(self.requests), 3)
+        self.assertNotIn(other, str(self.requests))
 
     async def test_read_only_tool_and_stream(self):
         self.configure()

@@ -18,7 +18,7 @@ internal static class StudyPilotDesktop
     static readonly string Root = Path.Combine(Home, "DeepTutor-1.7.7");
     static readonly string Python = Path.Combine(Root, @".venv\Scripts\python.exe");
     static readonly string Launcher = Path.Combine(Root, @".vscode\studypilot.py");
-    const string Address = "http://127.0.0.1:3782/chat";
+    const string Address = "http://127.0.0.1:3783/chat";
 
     static string Edge()
     {
@@ -75,7 +75,7 @@ internal static class StudyPilotDesktop
         }
         if (check) return Edge() == null ? 4 : Run("check");
         bool acquired;
-        using (var single = new Mutex(true, @"Local\StudyPilot-Desktop-Opening", out acquired))
+        using (var single = new Mutex(true, @"Local\StudyPilot-DeepSeek-Desktop-Opening", out acquired))
         {
             if (!acquired) return 0;
             Application.EnableVisualStyles();

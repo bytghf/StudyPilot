@@ -8,7 +8,7 @@ import UsageBudgetPanel from '@/features/settings/components/UsageBudgetPanel'
 import { listLLMOptions } from '@/lib/llm-options'
 import type { UsageBudget } from '@/lib/usage-budget'
 
-const api = 'http://127.0.0.1:8001'
+const api = 'http://127.0.0.1:8002'
 const allowed = new Set(['/api/settings/ui', '/api/settings/llm-options', '/api/settings/budget'])
 const actualFetch = globalThis.fetch
 

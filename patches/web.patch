@@ -3188,14 +3188,16 @@ diff --git a/web/features/chat/ChatStateAdapter.tsx b/web/features/chat/ChatStat
 diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/components/ChatWorkspace.tsx
 --- a/web/features/chat/components/ChatWorkspace.tsx
 +++ b/web/features/chat/components/ChatWorkspace.tsx
-@@ -1,5 +1,5 @@
+@@ -1,6 +1,6 @@
  "use client";
  
 -import type { MessageId } from "@/lib/message-branches";
 +import { buildVisiblePath, type MessageId } from "@/lib/message-branches";
  import { COMMAND_CONFIRMATION_FAILED } from "@/features/chat/transport/command-delivery";
  
-@@ -40,4 +40,8 @@
+ import { useChatPartnerChoice } from "@/features/chat/controllers/useChatPartnerChoice";
+@@ -39,6 +39,10 @@
+ import type { SelectedHistorySession } from "@/components/chat/HistorySessionPicker";
  import type { SelectedQuestionEntry } from "@/components/chat/QuestionBankPicker";
  import ChatComposer from "@/components/chat/home/ChatComposer";
 +import ChatDocumentPicker from "./ChatDocumentPicker";
@@ -3204,13 +3206,17 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +import type { KbDocumentScope } from "@/contracts/generated/turn-protocol";
  import { ChatMessageList } from "@/features/chat/messages";
  import SessionLoadingView from "@/components/chat/home/SessionLoadingView";
-@@ -138,4 +142,5 @@
+ import {
+@@ -137,6 +141,7 @@
+ import { listKnowledgeBases } from "@/features/knowledge/api/catalog";
  import { getSubagentSettings } from "@/lib/subagents-api";
  import { useLLMOptions } from "@/hooks/useLLMOptions";
 +import { llmSelectionKey } from "@/lib/llm-options";
  import {
    getEnabledOptionalTools,
-@@ -309,5 +314,9 @@
+   invalidateEnabledOptionalToolsCache,
+@@ -308,7 +313,11 @@
+ /*  Chat page                                                         */
  /* ------------------------------------------------------------------ */
  
 -export default function ChatWorkspace() {
@@ -3221,7 +3227,9 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +} = {}) {
    const { router, sessionId: sessionIdParam } = useChatRouteSession();
    const requestedWorkspaceId = useActiveWorkspaceId() || null;
-@@ -405,8 +414,19 @@
+   const { t } = useTranslation();
+@@ -404,10 +413,21 @@
+   );
    // Sent-message reference chips show the readable KB name; the snapshot
    // stores the qualified ref, so the label is resolved through this map.
 -  const kbDisplayNames = useMemo(
@@ -3245,7 +3253,9 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +  }, [knowledgeBases, t]);
    // A connected agent to preselect once it loads, from `?agent=<name>` on the
    // URL (the partner list page links here to drop straight into a chat with a
-@@ -442,4 +462,25 @@
+   // partner). Captured once at first client render — the URL is rewritten to
+@@ -441,6 +461,27 @@
+     error: llmOptionsError,
      refresh: refreshLLMOptions,
    } = useLLMOptions();
 +  const [singleModel, setSingleModel] = useState<{ key: string; model: LLMSelection } | null>(null);
@@ -3271,7 +3281,9 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +  };
    // User-toggleable tools the user has enabled in /settings#tools. This is
    // the single source of truth for which optional tools the chat agent may
-@@ -1433,9 +1474,10 @@
+   // use; the chat composer no longer exposes a picker.
+@@ -1432,11 +1473,12 @@
+       !sessionIdParam &&
        state.sessionId !== entrySessionId.current
      ) {
 +      onSessionAssigned?.(state.sessionId);
@@ -3283,7 +3295,9 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +  }, [state.sessionId, state.workspaceId, sessionIdParam, router, onSessionAssigned]);
  
    useEffect(() => {
-@@ -1519,9 +1561,4 @@
+     setActiveSessionId(state.sessionId || sessionIdParam || null);
+@@ -1518,11 +1560,6 @@
+   useEffect(() => {
      void refreshUserEnabledTools();
    }, [refreshUserEnabledTools]);
 -
@@ -3293,7 +3307,9 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 -  }, [activeLLMDefault, setLLMSelection, state.llmSelection]);
  
    useEffect(() => {
-@@ -1869,11 +1906,4 @@
+     if (typeof window === "undefined") return;
+@@ -1868,13 +1905,6 @@
+     handleChangeResearchConfig,
    ]);
  
 -  // Clicking an attachment (from the Activity home or from a chat message)
@@ -3305,7 +3321,9 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 -
    // Event-delegated link interception inside the messages container. When
    // the user clicks an http(s) link in an assistant message, we open it as
-@@ -2096,4 +2126,94 @@
+   // a Viewer tab instead of letting the browser navigate / open a new tab.
+@@ -2095,6 +2125,96 @@
+       .catch(() => undefined);
    }, []);
  
 +  const selectedKbOnly = useMemo(
@@ -3400,7 +3418,9 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +
    // A finished turn taken back into the composer. What is sent next is a new
    // attempt at that turn — a sibling under the same parent, so the earlier
-@@ -2111,5 +2231,12 @@
+   // attempt stays as a version to switch back to — sent with whatever the
+@@ -2110,7 +2230,14 @@
+       content: string;
        parentMessageId?: MessageId | null;
        attachments?: { type?: string; base64?: string; extracted_text?: string }[];
 +      requestSnapshot?: { kbDocumentScope?: KbDocumentScope };
@@ -3413,14 +3433,18 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +      }
        setRetryingTurn({
          sessionKey: state.sessionKey,
-@@ -2128,5 +2255,5 @@
+         parentMessageId: user.parentMessageId ?? null,
+@@ -2127,7 +2254,7 @@
+       prefillInputRef.current?.(user.content);
        focusComposerRef.current?.();
      },
 -    [state.sessionKey],
 +    [state.sessionKey, changeDocument, selectedDocument],
    );
  
-@@ -2150,4 +2277,12 @@
+   const prepareSend = useCallback(
+@@ -2149,6 +2276,14 @@
+       // a new message. Routing it here means the card is one way to answer,
        // not the only one — and a card that never rendered no longer strands
        // the learner with a turn they can only cancel.
 +      if (pdfDraft && (pdfDraft.status !== "confirmed" || !sendDocument || awaitingUserReply)) {
@@ -3433,7 +3457,9 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +      }
        if (awaitingUserReply) {
          if (!content.trim()) return false;
-@@ -2172,4 +2307,13 @@
+         try {
+@@ -2171,6 +2306,15 @@
+           !selectedMemoryFiles.length)
        )
          return false;
 +
@@ -3447,7 +3473,9 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +      }
  
        const quizPrompt = content.trim().toLowerCase();
-@@ -2243,7 +2387,22 @@
+       const isPlaceholderQuizPrompt = new Set([
+@@ -2242,9 +2386,24 @@
+       if (!state.sessionId && draftTaskIds.length) {
          config = { ...(config ?? {}), linked_task_ids: draftTaskIds };
        }
 +      if (ordinaryChat && !awaitingUserReply) {
@@ -3471,7 +3499,9 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +        (refersToPage ? content.trimEnd() + "（当前阅读 PDF 第 " + readingPage + " 页）" : content) ||
          (selectedNotebookRecords.length ||
          selectedBookReferences.length ||
-@@ -2269,4 +2428,9 @@
+         selectedReadingReferences.length ||
+@@ -2268,6 +2427,11 @@
+         historyReferencesPayload,
          {
            targetKey,
 +          ...(sendDocument ? {
@@ -3481,13 +3511,17 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +          modelRouting: { conversation: state.llmSelection, once: onceModel, task: taskModel },
            bookReferences: bookReferencesPayload,
            readingReferences: readingReferencesPayload,
-@@ -2284,4 +2448,5 @@
+           ...(retrying && !state.isStreaming
+@@ -2283,6 +2447,7 @@
+         // the running turn at its next step; anything carrying attachments,
          // references or another mode is a turn of its own.
          const plainWords =
 +          !onceModel &&
            Boolean(content.trim()) &&
            extraAttachments.length === 0 &&
-@@ -2301,6 +2466,8 @@
+           !selectedBookReferences.length &&
+@@ -2300,8 +2465,10 @@
+         if (queueMessage(messageContent, send, plainWords, targetKey) === false) return false;
        } else {
          if (await sendMessage(...send) === false) return false;
 +        if (pdfDraft && isKbDocumentScopeCurrent()) changeSelection(null);
@@ -3496,7 +3530,9 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +      if (onceModel) setSingleModel(prev => prev?.model === onceModel ? null : prev);
        // A different conversation may own the composer after an async save.
        if (displayedKeyRef.current !== targetKey) return true;
-@@ -2325,5 +2492,7 @@
+       setKBs(retainedKnowledgeBases(state.knowledgeBases, agentRefSet, resourceReuse.policy));
+@@ -2324,7 +2491,9 @@
+       return true;
      },
      [
 -      awaitingUserReply,
@@ -3505,7 +3541,9 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +      inlineReader, readingPage, selectedDocument, sendDocument, pdfDraft, textOnly, changeSelection, invalidateSelection, documentError, isKbDocumentScopeCurrent,
        draftTaskIds, state.sessionId, resourceReuse, state.knowledgeBases, state.resourceSelection, agentRefSet, setKBs, setPersonaSelection, setResourceSelection,
        attachments,
-@@ -2512,11 +2681,15 @@
+       bookReferencesPayload,
+@@ -2511,13 +2680,17 @@
+     () => knowledgeBases.filter((kb) => kb.metadata?.type !== "subagent"),
      [knowledgeBases],
    );
 +  // 新聊天没有挂载资源时，使用已加载的资料库目录。只在用户明确选择后限定检索范围。
@@ -3525,14 +3563,18 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 -    [state.knowledgeBases, agentRefSet],
    );
    const handleSelectAgent = useCallback(
-@@ -2713,5 +2886,5 @@
+     (name: string | null) => {
+@@ -2712,7 +2885,7 @@
+           messages={state.messages}
            viewerPanelRef={viewerPanelRef}
          />
 -        <div className="relative h-full overflow-hidden">
 +        <div className="relative flex h-full flex-col overflow-hidden md:flex-row" data-ordinary-chat={ordinaryChat ? "true" : undefined}>
            <div
              // When the preview drawer is open AND the viewport is wide enough,
-@@ -2723,6 +2896,6 @@
+             // push the chat content to the left by the drawer's width so the two
+@@ -2722,8 +2895,8 @@
+             // transition lives in `chat-preview-shell` (globals.css) so we can
              // hand-tune it without fighting Tailwind's arbitrary-value parser.
              data-preview-open={previewSource ? "true" : "false"}
 -            data-viewer-open={viewerPanelOpen ? "true" : "false"}
@@ -3541,7 +3583,9 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +            className="chat-preview-shell flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--background)]"
            >
              {/* 「聊天 / this conversation」 and the conversation's actions go
-@@ -2825,6 +2998,6 @@
+                 up into the page bar; without one (phones, the classic layout)
+@@ -2824,8 +2997,8 @@
+                   title={t("Write Markdown in chat")}
                  />
                  <HeaderActionButton
 -                  onClick={toggleViewerPanel}
@@ -3550,7 +3594,9 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +                  active={viewerShown}
                    icon={PanelRight}
                    label={t("Activity")}
-@@ -2930,4 +3103,13 @@
+                   title={t("Session activity, attachments & previews")}
+@@ -2929,6 +3102,15 @@
+                         sessionId={state.sessionId}
                          language={state.language}
                          onCopyAssistantMessage={copyAssistantMessage}
 +                        assistantActions={ordinaryChat && !state.isStreaming && !awaitingUserReply ? (message) =>
@@ -3564,7 +3610,9 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +                          ) : null : undefined}
                          onRegenerateMessage={handleRegenerateMessage}
                          canResendLastTurn={state.lastTurnFailed}
-@@ -3024,4 +3206,7 @@
+                         onResendLastTurn={handleResendMessage}
+@@ -3023,6 +3205,9 @@
+                         : null}
                        {state.submissionNoLlmAccess &&
                          (state.submissionNotSaved || state.submissionNeedsReview) ? " " : null}
 +                      {state.submissionErrorMessage && !state.submissionNoLlmAccess &&
@@ -3572,10 +3620,12 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +                        <>{state.submissionErrorMessage}{" "}</>}
                        {state.submissionNotSaved
                          ? t("This unsent message could not be saved in your browser. Copy it before leaving this page.")
-@@ -3048,5 +3233,81 @@
+                         : state.submissionNeedsReview
+@@ -3047,7 +3232,83 @@
+                   </div>
                  </div>
                ) : null}
-+              {(!ordinaryChat || (typeof window !== "undefined" && window.location.origin !== "http://127.0.0.1:3782")) && llmOptions.length > 0 && (
++              {(!ordinaryChat || (typeof window !== "undefined" && window.location.origin !== "http://127.0.0.1:3783")) && llmOptions.length > 0 && (
 +                <details className={`mx-auto mb-1 w-full px-6 text-xs text-[var(--muted-foreground)] ${hasMessages ? "max-w-[960px]" : "max-w-[768px]"}`}>
 +                  <summary className="cursor-pointer py-1">
 +                    模型设置 · {onceModel ? "仅本题" : state.llmSelection ? "当前对话" : taskModel ? "当前任务" : "跟随全局"} · {selectedName ?? "请重新选择"}
@@ -3654,14 +3704,18 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +                studySurface={ordinaryChat && !awaitingUserReply}
                  customizable
                  inputDisabled={sessionLoading || sessionLoadFailed || sendPreflight}
-@@ -3079,5 +3340,5 @@
+                 composerRef={composerRef}
+@@ -3078,7 +3339,7 @@
+                 subagentBudget={subagentBudget}
                  onSubagentBudgetChange={setSubagentBudget}
                  llmOptions={llmOptions}
 -                activeLLMDefault={activeLLMDefault}
 +                activeLLMDefault={taskModel ?? activeLLMDefault}
                  llmSelection={state.llmSelection}
                  llmOptionsLoading={llmOptionsLoading}
-@@ -3272,5 +3533,10 @@
+                 llmOptionsError={llmOptionsError}
+@@ -3271,7 +3532,12 @@
+               taskDraftIds={draftTaskIds}
                onTaskDraftChange={ids => setDraftTaskSelections(value => ({ ...value, [state.sessionKey]: ids }))}
                ref={viewerPanelRef}
 -              open={viewerPanelOpen && previewSource === null}
@@ -3673,13 +3727,16 @@ diff --git a/web/features/chat/components/ChatWorkspace.tsx b/web/features/chat/
 +              } : undefined}
                sessionId={state.sessionId}
                sessionKey={state.sessionKey}
-@@ -3283,5 +3549,5 @@
+               reboundFromKey={state.boundFromKey ?? null}
+@@ -3282,7 +3548,7 @@
+               agents={agentOptions}
                activity={sessionActivity}
                configSection={capabilityConfigSection}
 -              onClose={() => setViewerOpen(false)}
 +              onClose={() => { if (inlineReader) closeReader(); setViewerOpen(false); }}
                onAutoOpen={() => setViewerOpen(true)}
              />
+           </div>
 diff --git a/web/features/chat/components/SelectionActions.tsx b/web/features/chat/components/SelectionActions.tsx
 --- a/web/features/chat/components/SelectionActions.tsx
 +++ b/web/features/chat/components/SelectionActions.tsx
@@ -4627,13 +4684,40 @@ diff --git a/web/lib/workspaces-api.ts b/web/lib/workspaces-api.ts
 diff --git a/web/next.config.js b/web/next.config.js
 --- a/web/next.config.js
 +++ b/web/next.config.js
-@@ -91,4 +91,5 @@
+@@ -47,21 +47,8 @@
+ const SETTINGS_DIR = path.resolve(__dirname, "..", "data", "user", "settings");
+ const SYSTEM_SETTINGS = readJsonFile(path.join(SETTINGS_DIR, "system.json"));
+ const AUTH_SETTINGS = readJsonFile(path.join(SETTINGS_DIR, "auth.json"));
+-const BACKEND_PORT = firstNonEmpty(
+-  process.env.BACKEND_PORT,
+-  SYSTEM_SETTINGS.backend_port,
+-  "8001",
+-);
+-
+-// Use data/user/settings as the frontend source of truth. Environment values
+-// remain explicit deployment overrides for Docker/CI.
+-const NEXT_PUBLIC_API_BASE = firstNonEmpty(
+-  process.env.NEXT_PUBLIC_API_BASE_EXTERNAL,
+-  SYSTEM_SETTINGS.next_public_api_base_external,
+-  process.env.NEXT_PUBLIC_API_BASE,
+-  SYSTEM_SETTINGS.next_public_api_base,
+-  `http://localhost:${BACKEND_PORT}`,
+-);
++// All browser requests in the desktop edition belong to this instance.
++const NEXT_PUBLIC_API_BASE = "http://127.0.0.1:8002";
+ 
+ const NEXT_PUBLIC_AUTH_ENABLED = normalizeBoolean(
+   firstNonEmpty(
+@@ -90,6 +77,7 @@
+   return "";
  })();
  
 +const localStudyPilot = process.env.STUDYPILOT_LOCAL_BUILD === "1";
  const nextConfig = {
    // Keep the production build used by `deeptutor start` separate from the
-@@ -114,5 +115,6 @@
+   // `.next` development cache used by the explicit `deeptutor start --dev`.
+@@ -113,7 +101,8 @@
+ 
    // Standalone output: self-contained server.js + minimal node_modules
    // This eliminates the need to copy the full node_modules into Docker production images
 -  output: "standalone",
@@ -4641,12 +4725,15 @@ diff --git a/web/next.config.js b/web/next.config.js
 +  ...(localStudyPilot ? {} : { output: "standalone" }),
  
    // Keep the standalone bundle rooted at this frontend directory. Without an
-@@ -127,4 +129,5 @@
+   // explicit root, Next.js can mirror the absolute checkout path inside
+@@ -126,6 +115,7 @@
+   // create/upload batches use dedicated streaming route handlers instead, so
    // their total size is not coupled to this in-memory clone limit.
    experimental: {
 +    ...(localStudyPilot ? { cpus: 2, webpackBuildWorker: true, webpackMemoryOptimizations: true } : {}),
      proxyClientMaxBodySize: 210 * 1024 * 1024,
      // Agentic reads and full-draft edits routinely exceed Next's 30-second
+     // rewrite default; the browser remains responsible for cancelling them.
 diff --git a/web/scripts/build.mjs b/web/scripts/build.mjs
 --- a/web/scripts/build.mjs
 +++ b/web/scripts/build.mjs

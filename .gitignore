@@ -48,3 +48,12 @@ __pycache__/
 *.secret
 *.secrets
 *.env
+auth.json
+.codex/
+credentials.json
+model_catalog.json
+.npmrc
+.netrc
+*.p12
+*.p8
+*.session

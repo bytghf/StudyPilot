@@ -839,24 +839,93 @@ diff --git a/deeptutor/services/config/test_runner.py b/deeptutor/services/confi
 diff --git a/deeptutor/services/llm/config.py b/deeptutor/services/llm/config.py
 --- a/deeptutor/services/llm/config.py
 +++ b/deeptutor/services/llm/config.py
-@@ -56,4 +56,5 @@
+@@ -55,6 +55,7 @@
+     temperature: float
      max_concurrency: int
      requests_per_minute: int
 +    declared_vision: bool | None
      traffic_controller: "TrafficController" | None
  
-@@ -133,4 +134,6 @@
+ 
+@@ -74,36 +75,13 @@
+ def _set_openai_env_vars(
+     api_key: str | list[str] | None, base_url: str | None, *, source: str
+ ) -> None:
+-    primary_key = primary_api_key(api_key)
+-    if primary_key:
+-        os.environ["OPENAI_API_KEY"] = primary_key
+-        logger.debug("Set OPENAI_API_KEY env var (%s)", source)
+-
+-    if base_url:
+-        from .utils import sanitize_url
+-
+-        clean_url = sanitize_url(base_url)
+-        os.environ["OPENAI_BASE_URL"] = clean_url
+-        logger.debug("Set OPENAI_BASE_URL env var to %s (%s)", clean_url, source)
++    # StudyPilot never exports model keys to the process environment.
++    return None
+ 
+ 
+ def _setup_openai_env_vars_early() -> None:
+-    """
+-    Set OPENAI_* environment variables early for OpenAI-compatible SDKs.
+-
+-    Some SDK helpers read credentials/endpoints from process environment.
+-    This is called at module import time so downstream calls have consistent
+-    environment regardless of entrypoint.
+-    """
+-    try:
+-        # Imports in isolated workers must not create a catalog in the default home.
+-        if not get_model_catalog_service().path.is_file():
+-            return
+-        resolved = resolve_llm_runtime_config()
+-    except Exception:
+-        return
+-    if _is_openai_compatible(resolved.binding, resolved.api_format):
+-        _set_openai_env_vars(resolved.api_key, resolved.effective_url, source="early init")
++    # StudyPilot never exports model keys to the process environment.
++    return None
+ 
+ 
+ # Execute early setup at module import time
+@@ -132,6 +110,8 @@
+     max_concurrency: int = 20
      requests_per_minute: int = 600
      traffic_controller: TrafficController | None = None
 +    # 同名模型可在不同配置中声明不同能力，按本次解析结果判断。
 +    declared_vision: bool | None = None
  
      def __post_init__(self) -> None:
-@@ -233,4 +236,5 @@
+         if self.effective_url is None:
+@@ -178,19 +158,8 @@
+ 
+ 
+ def initialize_environment() -> None:
+-    """
+-    Explicitly initialize environment variables for compatibility.
+-
+-    This should be called during application startup to keep OPENAI_* env vars
+-    aligned with current config values.
+-    """
+-    resolved = resolve_llm_runtime_config()
+-    if _is_openai_compatible(resolved.binding, resolved.api_format):
+-        _set_openai_env_vars(
+-            resolved.api_key,
+-            resolved.effective_url,
+-            source="initialize_environment",
+-        )
++    # StudyPilot never exports model keys to the process environment.
++    return None
+ 
+ 
+ def _get_llm_config_from_resolver() -> LLMConfig:
+@@ -232,6 +201,7 @@
+         api_format=resolved.api_format,
          reasoning_effort=resolved.reasoning_effort,
          context_window=resolved.context_window,
 +        declared_vision=getattr(resolved, "capabilities", {}).get("vision"),
      )
+ 
  
 diff --git a/deeptutor/services/llm/factory.py b/deeptutor/services/llm/factory.py
 --- a/deeptutor/services/llm/factory.py
@@ -1025,32 +1094,49 @@ diff --git a/deeptutor/services/llm/multimodal.py b/deeptutor/services/llm/multi
 diff --git a/deeptutor/services/llm/openai_http_client.py b/deeptutor/services/llm/openai_http_client.py
 --- a/deeptutor/services/llm/openai_http_client.py
 +++ b/deeptutor/services/llm/openai_http_client.py
-@@ -148,12 +148,22 @@
+@@ -124,37 +124,17 @@
+     sdk_max_retries: int | None = None,
+     session_affinity: bool = True,
+ ) -> dict[str, Any]:
+-    """Constructor kwargs for ``AsyncOpenAI`` / ``AsyncAzureOpenAI``.
+-
+-    The one place that decides what every OpenAI-SDK client DeepTutor builds
+-    looks like on the wire: default headers (session affinity, OpenRouter
+-    attribution, the profile's extra headers), the SDK retry budget, and the
+-    TLS-verification bypass. ``disable_ssl_verify=None`` reads the system
+-    setting; callers that already hold the flag pass it through.
+-    """
+-    sanitize_invalid_ssl_env()
+-    headers: dict[str, str] = {}
+-    if session_affinity:
+-        headers["x-session-affinity"] = uuid.uuid4().hex
+-    if _uses_openrouter(spec, base_url):
+-        headers.update(OPENROUTER_ATTRIBUTION_HEADERS)
+-    if extra_headers:
+-        headers.update(extra_headers)
+-    kwargs: dict[str, Any] = {
++    from deeptutor.services.study_deepseek import check_connection
++    check_connection(api_key, base_url, extra_headers)
++    if spec and spec.name != "deepseek":
++        raise RuntimeError("Only DeepSeek is enabled.")
++    kwargs = {
+         "api_key": api_key,
+         "base_url": base_url,
+-        "default_headers": headers or None,
++        "http_client": httpx.AsyncClient(verify=True, follow_redirects=False, trust_env=False),
+     }
      if sdk_max_retries is not None:
          kwargs["max_retries"] = sdk_max_retries
-+    from deeptutor.services.material_access import is_local_endpoint
-+
-+    use_proxy = not is_local_endpoint(base_url)
-     if disable_ssl_verify is None:
+-    if disable_ssl_verify is None:
 -        http_client = build_openai_http_client()
-+        http_client = build_openai_http_client(trust_env=use_proxy)
-     elif disable_ssl_verify:
+-    elif disable_ssl_verify:
 -        http_client = httpx.AsyncClient(verify=False)  # nosec B501
-+        http_client = httpx.AsyncClient(verify=False, trust_env=use_proxy)  # nosec B501
-     else:
-         http_client = None
+-    else:
+-        http_client = None
 -    if http_client is not None:
 -        kwargs["http_client"] = http_client
-+    # Do not let an SDK 307/308 replay an approved body to a different destination.
-+    if http_client is None:
-+        http_client = httpx.AsyncClient(follow_redirects=False, trust_env=use_proxy)
-+    from deeptutor.services.llm.connection_probe import active_probe
-+
-+    probe = active_probe.get()
-+    if probe is not None:
-+        probe.install(http_client)
-+    kwargs["http_client"] = http_client
      return kwargs
+ 
  
 diff --git a/deeptutor/services/llm/provider_core/base.py b/deeptutor/services/llm/provider_core/base.py
 --- a/deeptutor/services/llm/provider_core/base.py
@@ -1117,13 +1203,16 @@ diff --git a/deeptutor/services/llm/provider_core/base.py b/deeptutor/services/l
 diff --git a/deeptutor/services/llm/provider_core/openai_compat_provider.py b/deeptutor/services/llm/provider_core/openai_compat_provider.py
 --- a/deeptutor/services/llm/provider_core/openai_compat_provider.py
 +++ b/deeptutor/services/llm/provider_core/openai_compat_provider.py
-@@ -22,4 +22,5 @@
+@@ -21,6 +21,7 @@
+ from loguru import logger
  from openai import AsyncOpenAI
  
 +from deeptutor.services.budget import BudgetError
  from deeptutor.services.keypool import KeyPool
  from deeptutor.services.llm.capabilities import (
-@@ -32,5 +33,11 @@
+     disable_forced_tool_choice_at_runtime,
+@@ -31,7 +32,13 @@
+ )
  from deeptutor.services.llm.exceptions import LLMConfigError, LLMOperationPaused
  from deeptutor.services.llm.openai_http_client import openai_sdk_client_kwargs
 -from deeptutor.services.llm.provider_core.base import LLMProvider, LLMResponse, ToolCallRequest
@@ -1136,49 +1225,86 @@ diff --git a/deeptutor/services/llm/provider_core/openai_compat_provider.py b/de
 +from deeptutor.services.llm.provider_core.budgeted_request import budgeted_create
  from deeptutor.services.llm.provider_core.openai_responses import (
      ToolArgsDeltaHook,
-@@ -367,5 +374,5 @@
+     adapt_chat_kwargs_to_responses,
+@@ -366,7 +373,7 @@
+ 
      async def _create_with_key_rotation(self, create, kwargs: dict[str, Any]) -> Any:
          if not self._key_pool:
 -            return await create(**kwargs)
 +            return await budgeted_create(create, kwargs, self._endpoint_base())
          api_key = self._key_pool.next()
          attempts = max(2, len(self._key_pool))
-@@ -376,5 +383,5 @@
+         for attempt in range(attempts):
+@@ -375,7 +382,7 @@
+             headers["Authorization"] = f"Bearer {api_key}"
              request["extra_headers"] = headers
              try:
 -                return await create(**request)
 +                return await budgeted_create(create, request, self._endpoint_base())
              except Exception as exc:
                  if self._status_code(exc) != 429:
-@@ -1264,4 +1271,6 @@
+                     raise
+@@ -386,21 +393,7 @@
+         raise RuntimeError("LLM key rotation exhausted")
+ 
+     def _setup_env(self, api_key: str, api_base: str | None) -> None:
+-        import os
+-
+-        spec = self._spec
+-        if not spec or not spec.env_key:
+-            return
+-        if spec.is_gateway:
+-            os.environ[spec.env_key] = api_key
+-        else:
+-            os.environ.setdefault(spec.env_key, api_key)
+-        effective_base = api_base or spec.default_api_base
+-        for env_name, env_val in spec.env_extras:
+-            resolved = env_val.replace("{api_key}", api_key).replace(
+-                "{api_base}", effective_base or ""
+-            )
+-            os.environ.setdefault(env_name, resolved)
++        return None
+ 
+     # ------------------------------------------------------------------
+     # Prompt caching
+@@ -1263,6 +1256,8 @@
+ 
      @staticmethod
      def _handle_error(e: Exception) -> LLMResponse:
 +        if getattr(e, "retryable", None) is False:
 +            raise e
          body = (
              getattr(e, "doc", None)
-@@ -1322,4 +1331,6 @@
+             or getattr(e, "body", None)
+@@ -1321,6 +1316,8 @@
+                 return await self._create_with_key_rotation(
                      self._client.chat.completions.create, current_kwargs
                  )
 +            except BudgetError:
 +                raise
              except Exception as exc:
                  if (
-@@ -1400,5 +1411,5 @@
+                     not stripped_response_format
+@@ -1399,7 +1396,7 @@
+                     )
                      self._record_responses_success(model, reasoning_effort)
                      return result
 -                except LLMOperationPaused:
 +                except (LLMOperationPaused, BudgetError):
                      raise
                  except Exception as responses_error:
-@@ -1426,4 +1437,6 @@
+                     if self._spec and self._spec.name == "github_copilot":
+@@ -1425,6 +1422,8 @@
+                     request_kwargs, streaming=False
                  )
              )
 +        except BudgetError:
 +            raise
          except Exception as e:
              retry_extra_kwargs = (
-@@ -1485,4 +1498,9 @@
+                 {**extra_kwargs, "deeptutor_session_id": session_id} if session_id else extra_kwargs
+@@ -1484,6 +1483,11 @@
+         )
          request_kwargs.update({k: v for k, v in extra_kwargs.items() if v is not None})
          idle_timeout_s = get_stream_idle_timeout_seconds()
 +        # 兼容协议切换与工具参数降级也可能重发，由此处单独保护直接调用。
@@ -1188,7 +1314,9 @@ diff --git a/deeptutor/services/llm/provider_core/openai_compat_provider.py b/de
 +        on_tool_args_delta = delivery.watch(on_tool_args_delta)
          try:
              if self._should_use_responses_api(model, reasoning_effort, tools):
-@@ -1625,7 +1643,9 @@
+                 try:
+@@ -1624,9 +1628,11 @@
+                                 else {}
                              ),
                          )
 -                except LLMOperationPaused:
@@ -1199,30 +1327,46 @@ diff --git a/deeptutor/services/llm/provider_core/openai_compat_provider.py b/de
 +                        raise
                      if self._spec and self._spec.name == "github_copilot":
                          raise
-@@ -1681,5 +1701,5 @@
+                     if self._wire_api == "responses":
+@@ -1680,7 +1686,7 @@
+                                         buffered["arguments"],
                                      )
                  return self._parse_chunks(chunks)
 -        except LLMOperationPaused:
 +        except (LLMOperationPaused, BudgetError):
              raise
          except asyncio.TimeoutError:
-@@ -1689,5 +1709,5 @@
+             return LLMResponse(
+@@ -1688,7 +1694,7 @@
+                 finish_reason="error",
              )
          except Exception as e:
 -            if self._note_forced_tool_choice_rejected(e, tool_choice, model):
 +            if not delivery.started and self._note_forced_tool_choice_rejected(e, tool_choice, model):
                  # Safe to replay: the refusal happens when the request is
                  # created, so no part of a response has been streamed yet.
+                 # ``"required"`` cannot be refused for the same reason, so
 diff --git a/deeptutor/services/llm/provider_factory.py b/deeptutor/services/llm/provider_factory.py
 --- a/deeptutor/services/llm/provider_factory.py
 +++ b/deeptutor/services/llm/provider_factory.py
-@@ -76,4 +76,6 @@
+@@ -75,6 +75,8 @@
+     native_enabled: bool = True,
  ) -> LLMProvider:
      """Construct one provider, importing only the selected backend SDK."""
 +    from deeptutor.services.study_deepseek import check_provider
 +    check_provider(llm_config)
      provider_name = llm_config.provider_name or llm_config.binding
      api_key = llm_config.get_api_key()
+     spec = find_by_name(provider_name)
+@@ -222,6 +224,8 @@
+ 
+ def _get_runtime_entry(config: LLMConfig, loop: asyncio.AbstractEventLoop) -> _ProviderEntry:
+     """Look up an entry while holding ``_provider_pool_lock``."""
++    from deeptutor.services.study_deepseek import check_provider
++    check_provider(config)
+     key = _provider_cache_key(config, loop)
+     cached = _provider_pool.get(key)
+     if cached is not None:
 diff --git a/deeptutor/services/llm/usage_estimation.py b/deeptutor/services/llm/usage_estimation.py
 --- a/deeptutor/services/llm/usage_estimation.py
 +++ b/deeptutor/services/llm/usage_estimation.py

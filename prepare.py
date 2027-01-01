@@ -3,6 +3,7 @@ import argparse
 from hashlib import sha256
 import json
 import os
+import runpy
 from pathlib import Path
 import shutil
 import subprocess
@@ -46,7 +47,7 @@ def main():
         patches = sorted((ROOT / "patches").glob("*.patch"))
         if not patches:
             raise SystemExit("No StudyPilot patches found.")
-        env = {k: v for k, v in os.environ.items() if k not in {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"}}
+        env = runpy.run_path(str(ROOT / "windows/launcher/study_environment.py"))["child_environment"](target)
         env["GIT_CEILING_DIRECTORIES"] = str(stage)
         subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--whitespace=nowarn",
                         *map(str, patches)], cwd=app, check=True, env=env)

@@ -14,8 +14,8 @@ def status(response: Response):
 @router.put("/deepseek")
 async def configure(request: Request):
     if (not request.client or request.client.host not in ("127.0.0.1", "::1")
-            or request.headers.get("origin") != "http://127.0.0.1:3782"
-            or request.headers.get("host") not in ("127.0.0.1:8001", "127.0.0.1:3782")
+            or request.headers.get("origin") != "http://127.0.0.1:3783"
+            or request.headers.get("host") not in ("127.0.0.1:8002", "127.0.0.1:3783")
             or request.headers.get("x-studypilot") != "local-key"
             or request.headers.get("content-type") != "application/json"):
         raise HTTPException(403, "请从本机 StudyPilot 设置页配置。")
@@ -29,5 +29,7 @@ async def configure(request: Request):
     except (OSError, RuntimeError):
         raise HTTPException(500, "无法安全保存，请检查本机 Windows 用户与目录权限。") from None
     from deeptutor.services.llm.provider_factory import reset_runtime_provider_pool
+    from deeptutor.services.llm.config import clear_llm_config_cache
+    clear_llm_config_cache()
     reset_runtime_provider_pool()
     return Response(status_code=204, headers={"Cache-Control": "no-store"})

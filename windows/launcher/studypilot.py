@@ -6,6 +6,7 @@ from hashlib import sha256
 from http.client import HTTPConnection, HTTPException
 import json
 import os
+import runpy
 from pathlib import Path
 import shutil
 import socket
@@ -25,12 +26,13 @@ except ImportError:
     sys.exit("项目虚拟环境缺少 pywin32，请在 VS Code 中修复项目依赖。")
 
 ROOT = Path(__file__).resolve().parents[1]
+child_environment = runpy.run_path(str(ROOT / ".vscode/study_environment.py"))["child_environment"]
 WEB = ROOT / "web"
 TEST_ID = os.environ.get("STUDYPILOT_TEST_ID", "")
 REPORT = ROOT.parent / "data" / "launcher01" / ("测试状态.txt" if TEST_ID else "运行状态.txt")
 NAME = "Local\\StudyPilot-" + sha256((str(ROOT).casefold() + TEST_ID).encode()).hexdigest()[:24]
 HOST = "127.0.0.1"
-API, UI = 8001, 3782
+API, UI = 8002, 3783
 URL = f"http://{HOST}:{UI}/chat"
 LIMIT = 210
 HIDDEN = sp.CREATE_NO_WINDOW
@@ -182,7 +184,8 @@ def current_web(port=UI):
 
 def web_env(env, slot):
     api_url = f"http://{HOST}:{API}"
-    return dict(env, NODE_ENV="production", STUDYPILOT_LOCAL_BUILD="1",
+    return dict(child_environment(ROOT.parent, env), NODE_ENV="production", STUDYPILOT_LOCAL_BUILD="1",
+                DEEPTUTOR_HOME=str(ROOT), BACKEND_PORT=str(API), FRONTEND_PORT=str(UI),
                 DEEPTUTOR_NEXT_DIST_DIR=slot, DEEPTUTOR_API_BASE_URL=api_url,
                 NEXT_PUBLIC_API_BASE=api_url, NEXT_PUBLIC_API_BASE_EXTERNAL=api_url,
                 NEXT_TELEMETRY_DISABLED="1", NEXT_TRACE_UPLOAD_DISABLED="1")
@@ -246,14 +249,11 @@ def supervise():
             if busy(port):
                 raise RuntimeError(f"端口 {port} 已占用或不可用。请检查已有服务，未关闭其他程序。")
         api_url = f"http://{HOST}:{API}"
-        env = dict(os.environ, DEEPTUTOR_HOME=str(ROOT), PYTHONUTF8="1",
+        env = dict(child_environment(ROOT.parent), DEEPTUTOR_HOME=str(ROOT), PYTHONUTF8="1",
+                   BACKEND_PORT=str(API), FRONTEND_PORT=str(UI),
                    DEEPTUTOR_API_BASE_URL=api_url, NEXT_PUBLIC_API_BASE=api_url,
                    NEXT_PUBLIC_API_BASE_EXTERNAL=api_url, NEXT_TELEMETRY_DISABLED="1",
                    NEXT_TRACE_UPLOAD_DISABLED="1", DEEPTUTOR_VERSION_CHECK_ENABLED="0")
-        # 仅将后端所需的本机设置传给子进程，模型密钥由本机设置页管理。
-        env = {k: v for k, v in env.items() if not k.upper().startswith((
-            "OPENAI_", "DEEPSEEK_", "LLM_", "ANTHROPIC_", "GEMINI_", "EMBEDDING_",
-        ))}
         stage = "启动后端"
         backend = sp.Popen([sys.executable, "-B", "-X", "utf8", "-m", "deeptutor_cli.main",
                             "serve", "--host", HOST, "--port", str(API)],
@@ -341,6 +341,7 @@ def change_state(action):
     if not running():
         print("正在启动 StudyPilot，首次加载请稍候。", flush=True)
         worker = sp.Popen([sys.executable, "-I", "-B", "-X", "utf8", __file__, "_run"],
+                          env=child_environment(ROOT.parent),
                           cwd=ROOT, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
                           creationflags=HIDDEN)
         for _ in range(100):

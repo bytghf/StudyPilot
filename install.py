@@ -1,5 +1,6 @@
 """安装仓库内已经准备好的 Windows 实例，不修改系统 Python 或其他实例。"""
 import os
+import runpy
 from pathlib import Path
 import shutil
 import subprocess
@@ -18,6 +19,11 @@ def main():
         raise SystemExit("请先安装 Node.js 22 和 npm。")
     if not (APP / ".vscode/studypilot.py").is_file() or APP.resolve() != APP:
         raise SystemExit("请先运行 python prepare.py，runtime 不能重定向。")
+    child_environment = runpy.run_path(str(ROOT / "windows/launcher/study_environment.py"))["child_environment"]
+    clean = child_environment(APP.parent)
+    # venv and ensurepip create their own child processes.
+    os.environ.clear()
+    os.environ.update(clean)
     py = APP / ".venv/Scripts/python.exe"
     if not py.exists():
         venv.create(APP / ".venv", with_pip=True)

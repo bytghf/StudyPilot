@@ -489,7 +489,45 @@ diff --git a/deeptutor/agents/loop/pipeline.py b/deeptutor/agents/loop/pipeline.
 diff --git a/deeptutor/api/main.py b/deeptutor/api/main.py
 --- a/deeptutor/api/main.py
 +++ b/deeptutor/api/main.py
-@@ -148,4 +148,11 @@
+@@ -75,34 +75,8 @@
+ 
+ 
+ def _build_cors_settings() -> dict[str, object]:
+-    """Build CORS settings for both localhost and remote Docker deployments."""
+-    system_settings = load_system_settings()
+-    auth_settings = load_auth_settings()
+-    frontend_port = str(system_settings["frontend_port"])
+-    extra_origins = normalize_origins(
+-        [system_settings["cors_origin"], system_settings["cors_origins"]]
+-    )
+-    origins = [
+-        f"http://localhost:{frontend_port}",
+-        f"http://127.0.0.1:{frontend_port}",
+-        "http://localhost:3000",
+-        "http://127.0.0.1:3000",
+-    ]
+-    for origin in extra_origins:
+-        if origin not in origins:
+-            origins.append(origin)
+-
+-    # Auth is disabled by default. In that local/single-user mode, mirror the
+-    # pre-v1.3.8 behavior and allow remote Docker/LAN origins out of the box.
+-    # When auth is enabled, require explicit CORS_ORIGIN(S) for credentialed
+-    # cross-origin requests.
+-    allow_origin_regex = None if auth_settings["enabled"] else r"https?://.*"
+-    mode = "explicit" if auth_settings["enabled"] else "permissive"
+-    return {
+-        "allow_origins": origins,
+-        "allow_origin_regex": allow_origin_regex,
+-        "mode": mode,
+-    }
++    from deeptutor.api.study_boundary import ORIGINS
++    return {"allow_origins": list(ORIGINS), "allow_origin_regex": None, "mode": "desktop"}
+ 
+ 
+ @asynccontextmanager
+@@ -147,6 +121,13 @@
+             close_application_container if owns_default else application_container.close,
          )
          await _start_api_services(app, application_container, cleanup, progress_ports, bus_cleanup)
 +        if owns_default:
@@ -501,7 +539,18 @@ diff --git a/deeptutor/api/main.py b/deeptutor/api/main.py
 +                logger.warning("未能恢复专栏记忆队列，保留原有进度。")
          app.state.ready = True
          try:
-@@ -301,9 +308,7 @@
+             yield
+@@ -292,19 +273,15 @@
+ 
+     from deeptutor.modules.services import module_service_callbacks
+     from deeptutor.runtime.background_leader import BackgroundLeaderSupervisor
+-    from deeptutor.services.codex_auth.scheduler import CodexCatalogRefreshScheduler
+-
+-    catalog_scheduler = CodexCatalogRefreshScheduler()
++
+     background_supervisor = BackgroundLeaderSupervisor(
+         application_container.coordinator,
+         application_container.worker_id,
          start_callbacks=[
              *module_service_callbacks("start", application_container),
 -            catalog_scheduler.start,
@@ -511,6 +560,17 @@ diff --git a/deeptutor/api/main.py b/deeptutor/api/main.py
 -            catalog_scheduler.stop,
          ],
          recovery_callback=application_container.recover_once,
+         control_callback=_handle_background_command,
+@@ -532,6 +509,9 @@
+ 
+ mount_module_routes(app, _router_loader)
+ 
++from deeptutor.api.study_boundary import StudyLocalBoundary
++app.add_middleware(StudyLocalBoundary)
++
+ 
+ @app.get("/")
+ async def root():
 diff --git a/deeptutor/api/routers/dashboard.py b/deeptutor/api/routers/dashboard.py
 --- a/deeptutor/api/routers/dashboard.py
 +++ b/deeptutor/api/routers/dashboard.py
@@ -1915,13 +1975,25 @@ diff --git a/deeptutor/multi_user/model_access.py b/deeptutor/multi_user/model_a
 diff --git a/deeptutor/runtime/agentic/client.py b/deeptutor/runtime/agentic/client.py
 --- a/deeptutor/runtime/agentic/client.py
 +++ b/deeptutor/runtime/agentic/client.py
-@@ -216,4 +216,5 @@
+@@ -150,6 +150,8 @@
+     # create_ssl_context raise FileNotFoundError mid-__init__, aborting client
+     # construction. Drop broken CA paths first so TLS uses its default CA config.
+     sanitize_invalid_ssl_env()
++    from deeptutor.services.study_deepseek import check_provider
++    check_provider(config)
+     if isinstance(config.api_key, list):
+         keys = [str(key).strip() for key in config.api_key if str(key or "").strip()]
+         clients = {
+@@ -215,6 +217,7 @@
+     create = client.chat.completions.create
  
      async def create_chat_completion(**kwargs: Any) -> Any:
 +        from deeptutor.services.llm.provider_core.budgeted_request import budgeted_create
          from deeptutor.services.llm.provider_core.openai_compat_provider import (
              OpenAICompatProvider,
-@@ -224,5 +225,6 @@
+         )
+@@ -223,7 +226,8 @@
+         request.pop("deeptutor_session_id", None)
          if "messages" in request:
              request["messages"] = OpenAICompatProvider._sanitize_messages(request["messages"])
 -        return await create(**request)
@@ -1929,6 +2001,16 @@ diff --git a/deeptutor/runtime/agentic/client.py b/deeptutor/runtime/agentic/cli
 +        return await budgeted_create(create, request, str(client.base_url))
  
      client.chat.completions.create = create_chat_completion
+     return client
+@@ -288,6 +292,8 @@
+     handle itself owns an HTTP connection pool, so reusing it is both faster
+     and prevents a new allocator/socket high-water mark on every turn.
+     """
++    from deeptutor.services.study_deepseek import check_provider
++    check_provider(config)
+     from deeptutor.services.llm.metrics import instrument_client
+ 
+     disable_ssl_verify = bool(load_system_settings()["disable_ssl_verify"])
 diff --git a/deeptutor/runtime/ts_engine/config.py b/deeptutor/runtime/ts_engine/config.py
 --- a/deeptutor/runtime/ts_engine/config.py
 +++ b/deeptutor/runtime/ts_engine/config.py

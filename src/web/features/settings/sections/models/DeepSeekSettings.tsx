@@ -29,7 +29,9 @@ export default function DeepSeekSettings() {
     setBusy(true);
     setNotice("");
     try {
-      const response = await apiFetch(url, {
+      if (location.origin !== "http://127.0.0.1:3783") throw new Error();
+      const response = await fetch(url, {
+        mode: "same-origin", credentials: "omit", redirect: "error", cache: "no-store",
         method: "PUT",
         headers: { "Content-Type": "application/json", "X-StudyPilot": "local-key" },
         body: JSON.stringify({ key: next }),
