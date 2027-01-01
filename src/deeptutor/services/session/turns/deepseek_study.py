@@ -45,8 +45,18 @@ async def _events(response):
         await response.aclose()
 
 
+class _CredentialChanged(RuntimeError):
+    # Local denial before sending. Release the unspent reservation in budgeted_create.
+    status_code = 403
+
+
 async def _call(client, request):
     async def send(**body):
+        # A course tool can pause the turn between HTTP requests. Never continue
+        # with a removed credential or send an old conversation under a new one.
+        current = provider.read_key()
+        if not current or client.headers.get("Authorization") != "Bearer " + current:
+            raise _CredentialChanged("DeepSeek 密钥已移除或变更，本次请求已停止。请检查设置后重试。")
         req = client.build_request("POST", provider.ORIGIN + "/chat/completions", json=body)
         response = await client.send(req, stream=True)
         if response.status_code != 200:

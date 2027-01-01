@@ -120,6 +120,36 @@ class StudyTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.requests), 3)
         self.assertNotIn(other, str(self.requests))
 
+    async def _check_key_change_during_course(self, replacement):
+        provider.save_key(self.key)
+        reader = CourseReader(["第一页文字", "第二页文字"], lambda: True)
+        self.replies.append(sse({"tool_calls": [{"id": "page1", "index": 0,
+            "function": {"name": "read_course_pages", "arguments": '{"start_page":1,"end_page":1}'}
+        }]}, finish="tool_calls"))
+        read = reader.read
+
+        def read_then_change(args):
+            excerpt = read(args)
+            provider.save_key(replacement)
+            return excerpt
+
+        with patch.object(reader, "read", side_effect=read_then_change):
+            with self.assertRaisesRegex(RuntimeError, "密钥已移除或变更") as stopped:
+                await tutor.answer("解释文档", reader=reader)
+        self.assertNotIn(self.key, str(stopped.exception))
+        self.assertEqual(reader.numbers, {1})
+        self.assertEqual(len(self.requests), 1)
+        with closing(sqlite3.connect(self.folder / "budget.db")) as db:
+            self.assertEqual(db.execute(
+                "SELECT spent, held FROM budget_calls WHERE status='failed'"
+            ).fetchall(), [(0, 0)])
+
+    async def test_remove_key_during_course(self):
+        await self._check_key_change_during_course("")
+
+    async def test_replace_key_during_course(self):
+        await self._check_key_change_during_course("sk-" + uuid4().hex)
+
     async def test_read_only_tool_and_stream(self):
         self.configure()
         reader = CourseReader(["第一节\n这是相关文字", "第二节\n不相关的内容"], lambda: True)

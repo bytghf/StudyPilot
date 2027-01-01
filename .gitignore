@@ -57,3 +57,14 @@ model_catalog.json
 *.p12
 *.p8
 *.session
+
+# Keep exported or relocated user data out of release commits.
+snapshot-*/
+学习记忆/
+secrets.json
+deepseek-courses.json
+长期记忆.md
+记忆进度.json
+memory.json
+*.har
+*.jsonl
