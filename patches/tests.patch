@@ -1,0 +1,913 @@
+diff --git a/tests/agents/chat/test_chat_tool_surface_stability.py b/tests/agents/chat/test_chat_tool_surface_stability.py
+--- a/tests/agents/chat/test_chat_tool_surface_stability.py
++++ b/tests/agents/chat/test_chat_tool_surface_stability.py
+@@ -726,5 +726,5 @@
+     with pytest.raises(ValueError, match="not attached"):
+         await RAGTool().execute(**kwargs)
+-    assert "_attached_kb_names" not in rag_kwargs(reattached, knowledge_bases=["my-kb"])
++    assert rag_kwargs(reattached, knowledge_bases=["my-kb"])["_attached_kb_names"] == ["my-kb"]
+ 
+ 
+diff --git a/tests/api/test_dashboard_suggestions.py b/tests/api/test_dashboard_suggestions.py
+--- a/tests/api/test_dashboard_suggestions.py
++++ b/tests/api/test_dashboard_suggestions.py
+@@ -8,4 +8,5 @@
+ from __future__ import annotations
+ 
++from pathlib import Path
+ from typing import Any
+ 
+@@ -85,2 +86,40 @@
+     assert response.status_code == 200
+     assert response.json()["id"] == "sess-123"
++
++
++def test_home_get_leaves_memory_and_model_idle_until_manual_post(
++    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
++) -> None:
++    """学习记录非空时，反复打开首页也不能自动读记录或生成建议。"""
++    from deeptutor.services import llm, suggestions
++
++    calls = []
++    cache = tmp_path / "home" / "starters.json"
++
++    def collect(_):
++        calls.append("material")
++        return suggestions._Material(
++            profile="", topics=[suggestions._Topic(surface="kb", label="studyqa", days_ago=0)]
++        )
++
++    async def complete(**kwargs):
++        calls.append("model")
++        return '[{"label":"Why the chain rule works","prompt":"Can you explain the chain rule?"}]'
++
++    monkeypatch.setattr(suggestions, "_cache_path", lambda: cache)
++    monkeypatch.setattr(suggestions, "_output_language", lambda: "en")
++    monkeypatch.setattr(suggestions, "_trace_count", lambda: 3)
++    monkeypatch.setattr(suggestions, "_collect_material", collect)
++    monkeypatch.setattr(llm, "complete", complete)
++
++    path = "/api/dashboard/suggestions"
++    for _ in range(3):
++        data = client.get(path).raise_for_status().json()
++        assert data["status"] == "idle" and not data["stale"] and not data["suggestions"]
++    assert calls == []
++    assert not cache.parent.exists()
++
++    fresh = client.post(f"{path}/refresh").raise_for_status().json()
++    assert fresh["status"] == "ready" and len(fresh["suggestions"]) == 1
++    assert client.get(path).raise_for_status().json()["suggestions"] == fresh["suggestions"]
++    assert calls == ["material", "model"]
+diff --git a/tests/api/test_file_preview.py b/tests/api/test_file_preview.py
+--- a/tests/api/test_file_preview.py
++++ b/tests/api/test_file_preview.py
+@@ -9,5 +9,5 @@
+ from pathlib import Path
+ from types import SimpleNamespace
+-from zipfile import ZipFile
++from zipfile import ZIP_DEFLATED, ZipFile
+ 
+ from fastapi import FastAPI
+@@ -250,4 +250,56 @@
+ 
+ 
++def test_word_reading_page_hints_exclude_document_content():
++    import pymupdf
++    with pymupdf.open() as doc:
++        doc.new_page().insert_text((40, 40), "synthetic example")
++        doc.new_page()
++        headers = file_preview._word_page_headers(doc.tobytes())
++    assert headers == {
++        "X-Reading-Pages": "2", "X-Reading-Checked": "2", "X-Reading-Review": "2"
++    }
++
++
++def _synthetic_word(xml: str) -> bytes:
++    body = BytesIO()
++    with ZipFile(body, "w", compression=ZIP_DEFLATED) as archive:
++        archive.writestr("word/document.xml", xml)
++    return body.getvalue()
++
++
++def test_word_embedded_equations_hint_even_on_readable_pages() -> None:
++    import pymupdf
++
++    with pymupdf.open() as doc:
++        doc.new_page().insert_text((40, 40), "synthetic example")
++        pdf = doc.tobytes()
++    for kind in ("Equation.3", "Equation.DSMT4"):
++        data = _synthetic_word(
++            '<doc xmlns:obj="urn:schemas-microsoft-com:office:office">'
++            f'<obj:OLEObject ProgID="{kind}" Type="Embed"/></doc>'
++        )
++        assert file_preview._word_page_headers(pdf, data) == {
++            "X-Reading-Pages": "1", "X-Reading-Checked": "1", "X-Reading-Review": "",
++            "X-Reading-Legacy-Equations": "1",
++        }
++
++
++def test_word_equation_hint_ignores_non_equations_and_unreadable_xml() -> None:
++    namespace = 'xmlns:o="urn:schemas-microsoft-com:office:office"'
++    equation = f'<o:OLEObject {namespace} Type="Embed" ProgID="Equation.3"/>'
++    for xml in (
++        "<doc>Equation.3</doc>",
++        '<doc><picture/></doc>',
++        equation.replace("Embed", "Link"),
++        equation.replace("Equation.3", "Excel.Sheet.12"),
++        equation.replace("urn:schemas-microsoft-com:office:office", "urn:other"),
++        '<!DOCTYPE doc><doc>' + equation + '</doc>',
++        '<?xml version="1.0" encoding="unknown"?>' + equation,
++        "<doc>" + " " * (8 * 1024 * 1024) + equation + "</doc>",
++    ):
++        assert not file_preview._has_legacy_equation(_synthetic_word(xml))
++    assert not file_preview._has_legacy_equation(b"not a docx")
++
++
+ def test_converter_uses_isolated_profile_and_cached_pdf(monkeypatch, tmp_path: Path) -> None:
+     calls: list[list[str]] = []
+@@ -257,4 +309,6 @@
+         calls.append(args)
+         assert args[1].startswith("-env:UserInstallation=file://")
++        settings = Path(_kwargs["cwd"]) / "profile/user/registrymodifications.xcu"
++        assert "DisableActiveContent" in settings.read_text(encoding="utf-8")
+         output = Path(args[args.index("--outdir") + 1])
+         (output / "source.pdf").write_bytes(b"%PDF-1.7\npreview")
+diff --git a/tests/app/test_turn_application_service.py b/tests/app/test_turn_application_service.py
+--- a/tests/app/test_turn_application_service.py
++++ b/tests/app/test_turn_application_service.py
+@@ -189,4 +189,9 @@
+ 
+                 raise LLMProviderTransportError("controlled upstream failure")
++            if "source" in calls:
++                yield StreamEvent(
++                    type=StreamEventType.SOURCES, source="chat",
++                    metadata={"trace_kind": "sources", "sources": [calls["source"]]},
++                )
+             yield StreamEvent(
+                 type=StreamEventType.CONTENT,
+@@ -248,32 +253,33 @@
+ 
+ @pytest.mark.asyncio
+-@pytest.mark.parametrize("pause_at", ["insert_receipt", "link"])
++@pytest.mark.parametrize("pause_at", ["before_commit", "commit_receipt"])
+ async def test_stop_during_reply_persistence_keeps_one_linked_reply(
+     submission_service, monkeypatch, pause_at
+ ):
+-    service, store, coordinator, registry, _ = submission_service
++    service, store, coordinator, registry, calls = submission_service
++    calls["source"] = {
++        "type": "rag", "kb_name": "books", "document_key": "A.pdf",
++        "source_digest": "d" * 64, "page_index": 0,
++        "reader_selection": {"kind": "text", "page": 1, "start": 0, "end": 8},
++    }
+     entered = asyncio.Event()
+     release = asyncio.Event()
+     saved_ids = []
+-    add_message = store.add_message
+-    link_turn_message = store.link_turn_message
+-
+-    async def delayed_add_message(*args, **kwargs):
+-        message_id = await add_message(*args, **kwargs)
+-        if kwargs.get("role") == "assistant":
+-            saved_ids.append(message_id)
+-            if pause_at == "insert_receipt" and len(saved_ids) == 1:
+-                entered.set()
+-                await release.wait()
+-        return message_id
+-
+-    async def delayed_link(*args, **kwargs):
+-        if pause_at == "link" and not entered.is_set():
++    persist = store.add_linked_assistant_message
++
++    async def delayed_write(*args, **kwargs):
++        # 即使响应在周期刷写之前结束，提交助手行时来源也必须可读。
++        assert any(e["type"] == "sources" for e in await store.get_events(args[0]))
++        if pause_at == "before_commit" and not entered.is_set():
+             entered.set()
+             await release.wait()
+-        return await link_turn_message(*args, **kwargs)
+-
+-    monkeypatch.setattr(store, "add_message", delayed_add_message)
+-    monkeypatch.setattr(store, "link_turn_message", delayed_link)
++        message_id = await persist(*args, **kwargs)
++        saved_ids.append(message_id)
++        if pause_at == "commit_receipt" and len(saved_ids) == 1:
++            entered.set()
++            await release.wait()
++        return message_id
++
++    monkeypatch.setattr(store, "add_linked_assistant_message", delayed_write)
+     session, turn = await service.start_turn({"content": "Explain Fourier transforms"})
+     turn_id = turn["id"]
+@@ -296,4 +302,9 @@
+         assert [message["role"] for message in messages] == ["user", "assistant"]
+         assert messages[-1]["content"] == "Recovered answer"
++        assert messages[-1]["trace"]["turn_id"] == turn_id
++        assert any(
++            event["type"] == "sources" and event["metadata"]["sources"] == [calls["source"]]
++            for event in messages[-1]["events"]
++        )
+         events = await restarted.get_events(turn_id)
+         assert [event["type"] for event in events][-2:] == ["error", "done"]
+@@ -303,4 +314,50 @@
+         if stopping is not None:
+             await asyncio.gather(stopping, return_exceptions=True)
++        await registry.get(store).close()
++
++
++@pytest.mark.asyncio
++async def test_stop_while_streaming_keeps_partial_reply_and_original_selection(
++    submission_service, monkeypatch
++):
++    from deeptutor.runtime.orchestrator import ChatOrchestrator
++
++    service, store, _, registry, _ = submission_service
++    entered = asyncio.Event()
++    row = {
++        "type": "rag", "kb_name": "books", "document_key": "A.pdf",
++        "source_digest": "e" * 64, "page_index": 1,
++        "reader_selection": {"kind": "text", "page": 2, "start": 1, "end": 4},
++    }
++
++    async def streaming(self, context):
++        yield StreamEvent(
++            type=StreamEventType.SOURCES, source="chat",
++            metadata={"trace_kind": "sources", "sources": [row]},
++        )
++        yield StreamEvent(
++            type=StreamEventType.CONTENT, content="半段答案", source="chat",
++            metadata={"call_kind": "llm_final_response"},
++        )
++        entered.set()
++        await asyncio.Event().wait()
++
++    monkeypatch.setattr(ChatOrchestrator, "handle", streaming)
++    session, turn = await service.start_turn({"content": "测试"})
++    try:
++        await asyncio.wait_for(entered.wait(), 3)
++        assert await service.cancel_turn_and_wait(turn["id"], timeout_seconds=3)
++        reopened = SQLiteSessionStore(store.db_path)
++        detail = await reopened.get_session_with_messages(session["id"])
++        assert detail["status"] == "cancelled" and not detail["active_turns"]
++        assert [m["role"] for m in detail["messages"]] == ["user", "assistant"]
++        message = detail["messages"][-1]
++        assert message["content"] == "半段答案"
++        assert message["trace"]["turn_id"] == turn["id"]
++        assert any(
++            e["type"] == "sources" and e["metadata"]["sources"] == [row]
++            for e in message["events"]
++        )
++    finally:
+         await registry.get(store).close()
+ 
+diff --git a/tests/services/config/test_llm_probe_config.py b/tests/services/config/test_llm_probe_config.py
+--- a/tests/services/config/test_llm_probe_config.py
++++ b/tests/services/config/test_llm_probe_config.py
+@@ -150,5 +150,5 @@
+         )
+         assert any(
+-            "Basic LLM completion succeeded" in str(event.get("message", ""))
++            "语言模型基础测试通过" in str(event.get("message", ""))
+             for event in run.events
+         )
+diff --git a/tests/services/config/test_task_probe.py b/tests/services/config/test_task_probe.py
+--- a/tests/services/config/test_task_probe.py
++++ b/tests/services/config/test_task_probe.py
+@@ -30,5 +30,5 @@
+     assert run.status == "completed"
+     assert any(
+-        event["type"] == "completed" and "inherit the main LLM" in event["message"]
++        event["type"] == "completed" and "沿用主语言模型" in event["message"]
+         for event in run.events
+     )
+diff --git a/tests/services/config/test_test_runner_dim_autofill.py b/tests/services/config/test_test_runner_dim_autofill.py
+--- a/tests/services/config/test_test_runner_dim_autofill.py
++++ b/tests/services/config/test_test_runner_dim_autofill.py
+@@ -159,5 +159,6 @@
+     messages = "\n".join(str(event.get("message", "")) for event in run.events)
+     assert "secret" not in messages
+-    assert "%5BREDACTED%5D" in messages
++    assert "api.example.test" not in messages
++    assert "https://" not in messages
+ 
+ 
+diff --git a/tests/services/rag/test_exercise_scope.py b/tests/services/rag/test_exercise_scope.py
+--- a/tests/services/rag/test_exercise_scope.py
++++ b/tests/services/rag/test_exercise_scope.py
+@@ -228,12 +228,27 @@
+         outside = self.root / "outside.pdf"
+         outside.write_bytes((self.raw / "selected.pdf").read_bytes())
+-        (self.raw / "linked.pdf").symlink_to(outside)
+         with patch(
+             "deeptutor.services.rag.source_pages.source_digest",
+             side_effect=AssertionError("must not hash outside source"),
+         ):
+-            for key in ["../../outside.pdf", "linked.pdf", str(outside)]:
++            for key in ["../../outside.pdf", str(outside)]:
+                 result = await self.search([key])
+                 self.assertEqual(result["sources"], [])
++
++    async def test_symlink_cannot_read_outside_raw(self):
++        outside = self.root / "outside.pdf"
++        outside.write_bytes((self.raw / "selected.pdf").read_bytes())
++        try:
++            (self.raw / "linked.pdf").symlink_to(outside)
++        except OSError as exc:
++            if getattr(exc, "winerror", None) != 1314:
++                raise
++            self.skipTest("当前 Windows 用户没有创建符号链接的权限。")
++        with patch(
++            "deeptutor.services.rag.source_pages.source_digest",
++            side_effect=AssertionError("must not hash outside source"),
++        ):
++            result = await self.search(["linked.pdf"])
++            self.assertEqual(result["sources"], [])
+ 
+     async def test_changed_source_digest_falls_back(self):
+@@ -258,7 +273,19 @@
+         self.assertEqual(self.semantic.call_count, 1)
+ 
+-    async def test_unscoped_parse_only_behavior(self):
++    async def test_missing_catalog_cannot_merge_two_unverified_books(self):
+         (self.directory / "source_pages.json").unlink()
+         result = await self.search(None)
++        self.assertEqual(self.semantic.call_count, 1)
++        self.assertEqual(result["sources"], [])
++        self.assertEqual(result["content"], "")
++
++    async def test_unindexed_parse_only_behavior(self):
++        with (
++            patch("deeptutor.services.rag.pipelines.llamaindex.pipeline.resolve_storage_dir_for_read",
++                  return_value=None),
++            patch("deeptutor.services.rag.pipelines.llamaindex.pipeline.list_kb_versions",
++                  return_value=[]),
++        ):
++            result = await self.search(None)
+         self.assertIn("SELECTED", result["content"])
+         self.assertIn("UNSELECTED", result["content"])
+diff --git a/tests/services/rag/test_llamaindex_document_loader.py b/tests/services/rag/test_llamaindex_document_loader.py
+--- a/tests/services/rag/test_llamaindex_document_loader.py
++++ b/tests/services/rag/test_llamaindex_document_loader.py
+@@ -201,4 +201,57 @@
+ 
+ 
++def test_parser_error_is_not_a_scan_and_hides_raw_exception(tmp_path, monkeypatch, caplog):
++    """主解析器无法运行时，建库任务应说明原因，不猜测 PDF 需要 OCR。"""
++    pytest.importorskip("llama_index.core")
++    import pymupdf
++
++    from deeptutor.knowledge.indexing_run import IndexingRun
++    from deeptutor.services.parsing.types import ParserError
++    from deeptutor.services.rag.pipelines.llamaindex.document_loader import LlamaIndexDocumentLoader
++
++    raw = tmp_path / "raw"
++    raw.mkdir()
++    pdf = raw / "readable.pdf"
++    with pymupdf.open() as doc:
++        doc.new_page().insert_text((72, 72), "This page has a text layer.")
++        doc.save(pdf)
++    error = ParserError(f"text-only extraction failed for {pdf}: token=test-sensitive")
++    error.__cause__ = OSError("temporary process unavailable")
++    calls = _install_sequential_parse_service(monkeypatch, [error])
++    paths = [str(pdf)]
++    with caplog.at_level("WARNING"), IndexingRun(tmp_path, paths) as run:
++        with pytest.raises(ParserError, match="文本提取进程") as caught:
++            asyncio.run(LlamaIndexDocumentLoader().load(paths, kb_dir=tmp_path))
++        failure = run.data["documents"][run.source_key(pdf)]
++        assert failure["status"] == "failed"
++        assert failure["reason"] == "worker_failed"
++        assert failure["detail"] == str(caught.value)
++    assert calls == [(pdf.name, None)]
++    output = caplog.text + str(caught.value)
++    for forbidden in ("scanned PDF", "OCR", "test-sensitive", str(tmp_path)):
++        assert forbidden not in output
++
++
++def test_builtin_empty_text_keeps_local_ocr(tmp_path, monkeypatch):
++    """空白文字层由独立提取进程明确报告时，仍允许本机识别。"""
++    pytest.importorskip("llama_index.core")
++    from deeptutor.runtime.isolated_worker import IsolatedWorkerError
++    from deeptutor.services.parsing.types import ParsedDocument, ParserError
++    from deeptutor.services.rag.pipelines.llamaindex.document_loader import LlamaIndexDocumentLoader
++
++    pdf = tmp_path / "scan.pdf"
++    pdf.write_bytes(b"stub")
++    error = ParserError("text-only extraction failed")
++    error.__cause__ = IsolatedWorkerError(
++        "scan.pdf: no extractable text", remote_type="EmptyDocumentError"
++    )
++    calls = _install_sequential_parse_service(
++        monkeypatch, [error, ParsedDocument(markdown="Recovered scan", engine="liteparse")]
++    )
++    documents = asyncio.run(LlamaIndexDocumentLoader().load([str(pdf)]))
++    assert calls == [(pdf.name, None), (pdf.name, "liteparse")]
++    assert [item.text for item in documents] == ["Recovered scan"]
++
++
+ def test_loader_continues_after_mineru_task_failure(tmp_path, monkeypatch):
+     """#1982: a failed CLI document cannot prevent later documents from loading."""
+@@ -225,5 +278,8 @@
+         documents = asyncio.run(LlamaIndexDocumentLoader().load([str(failed), str(good)]))
+         assert [doc.metadata["file_name"] for doc in documents] == [good.name]
+-        assert run.data["documents"][run.source_key(failed)]["status"] == "failed"
++        failure = run.data["documents"][run.source_key(failed)]
++        assert failure["status"] == "failed"
++        assert failure["reason"] == "timeout"
++        assert "解析超时" in failure["detail"]
+         assert run.data["documents"][run.source_key(good)]["status"] == "embedding"
+ 
+@@ -266,5 +322,5 @@
+         assert failure["status"] == "failed"
+         assert failure["reason"] == "invalid_source"
+-        assert failure["detail"]
++        assert failure["detail"] and str(tmp_path) not in failure["detail"]
+         assert run.data["documents"][run.source_key(good)]["status"] == "embedding"
+ 
+@@ -575,5 +631,5 @@
+             model="qwen3.8-max",
+             api_key="test-key",
+-            base_url="https://example.invalid/v1",
++            base_url="http://127.0.0.1/v1",
+         )
+     )
+diff --git a/tests/services/session/test_trace_memory.py b/tests/services/session/test_trace_memory.py
+--- a/tests/services/session/test_trace_memory.py
++++ b/tests/services/session/test_trace_memory.py
+@@ -66,4 +66,149 @@
+     assert seqs == sorted(seqs)
+     assert seqs[0] > 1
++
++
++def test_pdf_reference_survives_sqlite_reload_without_local_paths(tmp_path) -> None:
++    store = SQLiteSessionStore(tmp_path / "chat.db")
++    session = asyncio.run(store.ensure_session(None))
++    turn = asyncio.run(store.begin_turn(session["id"], capability="chat"))
++    message_id = asyncio.run(store.add_message(session["id"], "assistant", "answer"))
++    locator = dict(type="rag", kb_name="books", document_key="课程/甲.pdf",
++                   page_index=0, source_digest="a" * 64)
++    figure = dict(type="rag", kb_name="books", visual_asset_id="b" * 64,
++                  page_index=0, source_digest="a" * 64,
++                  visual_asset_url="/api/knowledge-bases/books/visual-assets/" + "b" * 64)
++    source = dict(
++        locator, content="private", evidence_text="private" * 24000, source="C:/private/a.pdf"
++    )
++    event = {"type": "sources", "metadata": {"sources": [
++        source, figure, dict(locator, document_key="../private.pdf"), {"type": "web"},
++    ]}}
++    asyncio.run(store.append_turn_events(turn["id"], [
++        event, *[{"type": "tool_call", "metadata": {}} for _ in range(210)],
++        {"type": "done", "metadata": {}},
++    ]))
++    asyncio.run(store.link_turn_message(turn["id"], message_id))
++    reopened = SQLiteSessionStore(tmp_path / "chat.db")
++    detail = asyncio.run(reopened.get_session_with_messages(session["id"]))
++    preview = detail["messages"][0]["events"]
++    assert len(preview) == MAX_TRACE_PREVIEW_EVENTS
++    assert preview[0]["metadata"]["sources"] == [locator, figure]
++    assert preview[-1]["type"] == "done"
++    assert "private" not in json.dumps(preview)
++    full = asyncio.run(reopened.get_turn_events(turn["id"]))
++    assert full[0]["metadata"]["sources"][0]["content"] == "private"
++
++
++def test_reader_selection_after_sqlite_reload(tmp_path) -> None:
++    """实际选区事件使用 source_ref。重新打开会话时仍保留文字或图表位置。"""
++    store = SQLiteSessionStore(tmp_path / "reading.db")
++    session = asyncio.run(store.ensure_session(None))
++    ref = dict(document_key="课程/例题.pdf", source_digest="f" * 64, page_index=1)
++    markers = [
++        {"kind": "text", "page": 2, "start": 4, "end": 10},
++        {"kind": "region", "page": 2, "rect": [0.1, 0.2, 0.8, 0.9]},
++    ]
++    for marker in markers:
++        turn = asyncio.run(store.begin_turn(session["id"], capability="chat"))
++        message_id = asyncio.run(store.add_message(session["id"], "assistant", "answer"))
++        row = dict(type="rag", kb_name="books", reader_selection=marker, title="private",
++                   source_ref=dict(ref, kb_ref="books", page_count=3, path="private"))
++        event = dict(type="sources", source="chat", content="private", metadata={
++            "trace_kind": "sources", "sources": [row], "image": "private",
++        })
++        asyncio.run(store.append_turn_events(turn["id"], [
++            event, *[{"type": "content", "content": "private"} for _ in range(210)],
++            {"type": "done"},
++        ]))
++        asyncio.run(store.link_turn_message(turn["id"], message_id))
++        asyncio.run(store.transition_turn(turn["id"], "completed"))
++
++    reopened = SQLiteSessionStore(tmp_path / "reading.db")
++    detail = asyncio.run(reopened.get_session_with_messages(session["id"]))
++    assert len(detail["messages"]) == 2
++    for message, marker in zip(detail["messages"], markers):
++        events = message["events"]
++        assert [e["type"] for e in events] == ["sources", "done"]
++        expected = dict(ref, type="rag", kb_name="books", reader_selection=marker)
++        assert events[0]["metadata"]["sources"] == [expected]
++        assert "private" not in json.dumps(events)
++        assert compact_trace_preview(events)[0] == events
++
++
++def test_reader_marker_must_be_bounded_and_match_its_page() -> None:
++    ref = dict(document_key="例题.pdf", source_digest="d" * 64, page_index=1)
++    page = dict(type="rag", kb_name="books", **ref)
++    text = dict(kind="text", page=2, start=0, end=3)
++    area = dict(kind="region", page=2, rect=[0.1, 0.2, 0.8, 0.9])
++    for marker in [text, area]:
++        row = dict(page, reader_selection=marker)
++        preview, _ = compact_trace_preview([{"type": "sources", "metadata": {"sources": [row]}}])
++        assert preview[0]["metadata"]["sources"] == [row]
++    for marker in [
++        dict(text, page=1), dict(text, end=3001), dict(text, start=True),
++        dict(text, start=99_999, end=100_001), dict(text, excerpt="private"),
++        dict(area, rect=[0, 0, 1, 2]), dict(area, rect=[1, 0, 0, 1]),
++        dict(area, rect=[0.0, 0.0, float("nan"), 1.0]), dict(area, base64="private"),
++    ]:
++        row = dict(page, reader_selection=marker)
++        preview, _ = compact_trace_preview([{"type": "sources", "metadata": {"sources": [row]}}])
++        assert preview[0]["metadata"]["sources"] == [page]
++
++
++def test_mismatched_nested_source_does_not_restore_marker() -> None:
++    ref = dict(document_key="例题.pdf", source_digest="b" * 64, page_index=1)
++    row = dict(type="rag", kb_name="books", reader_selection=dict(kind="text", page=2, start=0, end=3))
++    for source in [
++        dict(row, source_ref=dict(ref, kb_ref="other")),
++        dict(row, source_ref=dict(ref, page_count=1)),
++        dict(row, source_ref=dict(ref, document_key="../private.pdf")),
++        dict(row, source_ref=dict(ref, page_index=True)),
++        dict(row, source_ref=dict(ref, source_digest="bad")),
++        dict(row, source_ref=ref, source_digest="f" * 64),
++        dict(row, source_ref=ref, page_index=0),
++        dict(row, source_ref=ref, document_key="other.pdf"),
++        dict(row, source_ref=[]),
++    ]:
++        preview, _ = compact_trace_preview([{"type": "sources", "metadata": {"sources": [source]}}])
++        assert preview == []
++
++
++def test_insufficient_evidence_status_without_duplicate_answer() -> None:
++    event = {
++        "type": "content",
++        "content": "需要补充条件",
++        "metadata": {"trace_kind": "insufficient_evidence"},
++    }
++    preview, truncated = compact_trace_preview([event])
++    assert truncated
++    assert preview[0]["metadata"] == event["metadata"] and preview[0]["content"] == ""
++    assert event["content"] == "需要补充条件"
++
++
++def test_early_pocketbase_citation_before_tail_page() -> None:
++    locator = dict(type="rag", kb_name="books", document_key="data.pdf",
++                   page_index=2, source_digest="e" * 64)
++    marker = dict(kind="region", page=3, rect=[0.1, 0.2, 0.7, 0.8])
++    selected = dict(type="rag", kb_name="books", reader_selection=marker, source_ref={
++        "document_key": "data.pdf", "page_index": 2, "source_digest": "e" * 64, "kb_ref": "books",
++    })
++    rows = [SimpleNamespace(type="sources", seq=1, metadata_json={"sources": [locator, selected]})]
++    rows.extend(SimpleNamespace(type="content", seq=i) for i in range(2, 220))
++    rows.append(SimpleNamespace(type="done", seq=220))
++
++    class Table:
++        def get_list(self, page, per_page, query_params):
++            assert page == 1 and per_page <= MAX_TRACE_PREVIEW_EVENTS
++            if 'type="sources"' in query_params["filter"]:
++                assert 'seq<21' in query_params["filter"]
++                return SimpleNamespace(items=rows[:1], total_items=1)
++            ordered = rows if query_params["sort"] == "seq" else rows[::-1]
++            return SimpleNamespace(items=ordered[:per_page], total_items=len(rows))
++
++    pb = SimpleNamespace(collection=lambda _: Table())
++    preview, trace = PocketBaseSessionStore()._trace_preview(pb, session_id="s", turn_id="turn-1")
++    assert [e["type"] for e in preview] == ["sources", "done"]
++    assert preview[0]["metadata"]["sources"] == [locator, dict(locator, reader_selection=marker)]
++    assert trace["total"] == 220 and trace["last_seq"] == 220
+ 
+ 
+diff --git a/tests/services/test_suggestions.py b/tests/services/test_suggestions.py
+--- a/tests/services/test_suggestions.py
++++ b/tests/services/test_suggestions.py
+@@ -42,8 +42,8 @@
+     monkeypatch.setattr(suggestions, "_render_l3", lambda cap: "")
+     suggestions._inflight.clear()
+-    suggestions._last_probe.clear()
++    suggestions._failures.clear()
+     yield tmp_path
+     suggestions._inflight.clear()
+-    suggestions._last_probe.clear()
++    suggestions._failures.clear()
+ 
+ 
+@@ -374,9 +374,11 @@
+ 
+ @pytest.mark.asyncio
+-async def test_read_without_a_cache_is_empty_and_stale(no_material) -> None:
++async def test_read_without_a_cache_stays_idle(isolated_scope) -> None:
+     result = await suggestions.get_suggestions()
+ 
+     assert result["suggestions"] == []
+-    assert result["stale"] is True
++    assert result["stale"] is False
++    assert result["status"] == "idle"
++    assert not (isolated_scope / "suggestions").exists()
+ 
+ 
+@@ -406,5 +408,5 @@
+ 
+ @pytest.mark.asyncio
+-async def test_expired_cache_is_still_served_while_it_regenerates(
++async def test_old_cache_is_read_without_collecting_new_material(
+     monkeypatch: pytest.MonkeyPatch, isolated_scope: Path
+ ) -> None:
+@@ -416,5 +418,5 @@
+             "suggestions": [{"label": "yesterday", "prompt": "old"}],
+             "language": "en",
+-            "generated_at": time.time() - suggestions._TTL_SECONDS - 1,
++            "generated_at": 1,
+             "fingerprint": "old",
+         },
+@@ -423,11 +425,7 @@
+     result = await suggestions.get_suggestions()
+ 
+-    # Served immediately, flagged for a second look.
+     assert [i["label"] for i in result["suggestions"]] == ["yesterday"]
+-    assert result["stale"] is True
+-
+-    await asyncio.gather(*suggestions._inflight.values())
+-    after = await suggestions.get_suggestions()
+-    assert len(after["suggestions"]) == 1
++    assert result["stale"] is False
++    assert not suggestions._inflight
+ 
+ 
+@@ -450,86 +448,34 @@
+ 
+     assert result["suggestions"] == []
+-    assert result["stale"] is True
+-
+-
+-@pytest.mark.asyncio
+-async def test_probe_is_throttled_across_a_burst_of_loads(
+-    monkeypatch: pytest.MonkeyPatch, no_material
+-) -> None:
+-    scheduled: list[int] = []
+-
+-    async def _noop() -> None:
+-        scheduled.append(1)
+-
+-    monkeypatch.setattr(suggestions, "_regenerate_if_due", _noop)
+-
+-    for _ in range(5):
+-        await suggestions.get_suggestions()
+-    await asyncio.gather(*suggestions._inflight.values())
+-
+-    assert len(scheduled) == 1
+-
+-
+-@pytest.mark.asyncio
+-async def test_a_language_switch_regenerates_without_waiting_out_the_throttle(
+-    monkeypatch: pytest.MonkeyPatch, isolated_scope: Path, no_material
+-) -> None:
+-    """Changing the output setting must not leave a minute of empty screen.
+-
+-    The learner is on the home screen (which already spent this scope's probe),
+-    goes to Settings, changes the language, and comes back. The cached set is
+-    now unusable, so the ordinary interval — which exists for bursts of page
+-    loads where nothing changed — is exactly the wrong thing to enforce.
+-    """
+-    scheduled: list[int] = []
+-
+-    async def _noop() -> None:
+-        scheduled.append(1)
+-
+-    monkeypatch.setattr(suggestions, "_regenerate_if_due", _noop)
+-    _write_cache(
+-        isolated_scope,
+-        {
+-            "suggestions": [{"label": "\u65e7\u7684", "prompt": "\u65e7\u7684"}],
+-            "language": "zh",
+-            "generated_at": time.time(),
+-            "fingerprint": "x",
+-        },
+-    )
+-    # Spend the throttle, as a first page load would.
+-    suggestions._last_probe[suggestions._scope_key()] = time.monotonic()
+-
+-    result = await suggestions.get_suggestions()  # setting now says "en"
+-    await asyncio.gather(*suggestions._inflight.values())
+-
+-    assert result["suggestions"] == []
+-    assert scheduled == [1], "the language switch should have forced a probe"
+-
+-
+-@pytest.mark.asyncio
+-async def test_a_forced_probe_still_respects_the_in_flight_guard(
+-    monkeypatch: pytest.MonkeyPatch, no_material
+-) -> None:
+-    """Bypassing the interval must not mean fanning out concurrent calls."""
+-    started = asyncio.Event()
+-    release = asyncio.Event()
+-    runs: list[int] = []
+-
+-    async def _slow() -> None:
+-        runs.append(1)
+-        started.set()
+-        await release.wait()
+-
+-    monkeypatch.setattr(suggestions, "_regenerate_if_due", _slow)
+-
+-    suggestions._schedule_probe(force=True)
+-    await started.wait()
+-    suggestions._schedule_probe(force=True)
+-    suggestions._schedule_probe(force=True)
+-
+-    release.set()
+-    await asyncio.gather(*suggestions._inflight.values())
+-
+-    assert runs == [1]
++    assert result["stale"] is False
++    assert result["status"] == "idle"
++    assert not suggestions._inflight
++
++
++@pytest.mark.asyncio
++async def test_home_loads_never_collect_material_or_invoke_provider(
++    monkeypatch: pytest.MonkeyPatch, isolated_scope: Path
++) -> None:
++    reads = []
++    calls = _stub_llm(monkeypatch, _THREE)
++
++    def collect(_):
++        reads.append(1)
++        return suggestions._Material(profile="local profile", topics=[])
++
++    monkeypatch.setattr(suggestions, "_collect_material", collect)
++    for language, items in (
++        ("en", []),
++        ("zh", [{"label": "旧建议", "prompt": "旧提示"}]),
++        ("en", [{"label": "Earlier", "prompt": "Another prompt"}]),
++    ):
++        _write_cache(isolated_scope, {"language": language, "suggestions": items, "generated_at": 1})
++        burst = await asyncio.gather(*(suggestions.get_suggestions() for _ in range(8)))
++        assert all(row["stale"] is False for row in burst)
++        assert not suggestions._inflight
++    assert not reads and not calls
++
++    assert (await suggestions.refresh_suggestions()).status == "ready"
++    assert reads == [1] and len(calls) == 1
+ 
+ 
+@@ -617,10 +563,5 @@
+     monkeypatch: pytest.MonkeyPatch, isolated_scope: Path
+ ) -> None:
+-    """Caching a failure would pin it in place for a whole TTL.
+-
+-    The fingerprint of a failed run matches the material it failed on, so the
+-    background pass would then see "fresh, unchanged" and never retry — the
+-    learner gets an empty slot for six hours because one call timed out.
+-    """
++    """失败不会覆盖之前的缓存，只有手动重试才能再次调用模型。"""
+     import deeptutor.services.llm as llm
+ 
+@@ -635,7 +576,9 @@
+     assert not (isolated_scope / "suggestions" / "starters.json").exists()
+ 
+-    # And the retry lands, rather than being skipped as "nothing due".
+-    calls = _stub_llm(monkeypatch, _THREE)
+-    await suggestions._regenerate_if_due()
++    # 手动重试之前，访问首页不会触发第二次调用。
++    calls = _stub_llm(monkeypatch, _THREE)
++    assert (await suggestions.get_suggestions())["status"] == "idle"
++    assert not calls
++    await suggestions.refresh_suggestions()
+     assert len(calls) == 1
+     assert len((await suggestions.get_suggestions())["suggestions"]) == 1
+@@ -653,5 +596,5 @@
+ 
+ @pytest.mark.asyncio
+-async def test_unchanged_material_inside_the_ttl_skips_the_model(
++async def test_changed_traces_require_a_manual_refresh(
+     monkeypatch: pytest.MonkeyPatch,
+ ) -> None:
+@@ -662,16 +605,14 @@
+     assert len(calls) == 1
+ 
+-    # Same material, still fresh: the background pass must not spend a call.
+-    await suggestions._regenerate_if_due()
++    await suggestions.get_suggestions()
++    _stub_material(monkeypatch, [_hit("chat", "Eigenvalues")])
++    await suggestions.get_suggestions()
+     assert len(calls) == 1
+-
+-    # New material: it must.
+-    _stub_material(monkeypatch, [_hit("chat", "Eigenvalues")])
+-    await suggestions._regenerate_if_due()
++    await suggestions.refresh_suggestions()
+     assert len(calls) == 2
+ 
+ 
+ @pytest.mark.asyncio
+-async def test_changed_l3_alone_triggers_regeneration(
++async def test_changed_l3_requires_a_manual_refresh(
+     monkeypatch: pytest.MonkeyPatch,
+ ) -> None:
+@@ -685,5 +626,7 @@
+ 
+     monkeypatch.setattr(suggestions, "_render_l3", lambda cap: "## Scope\n- B")
+-    await suggestions._regenerate_if_due()
++    await suggestions.get_suggestions()
++    assert len(calls) == 1
++    await suggestions.refresh_suggestions()
+     assert len(calls) == 2
+ 
+@@ -743,5 +686,5 @@
+ 
+ @pytest.mark.asyncio
+-async def test_manual_refresh_joins_background_generation_and_reports_failure(monkeypatch):
++async def test_concurrent_manual_refreshes_share_task_and_get_observes(monkeypatch):
+     _stub_material(monkeypatch, [_hit("chat", "Chain rule")])
+     entered = asyncio.Event()
+@@ -757,12 +700,15 @@
+ 
+     monkeypatch.setattr(llm, "complete", complete)
+-    await suggestions.get_suggestions()
+-    await entered.wait()
++    first = asyncio.create_task(suggestions.refresh_suggestions())
++    await asyncio.wait_for(entered.wait(), timeout=3)
++    before = await suggestions.get_suggestions()
++    assert before["status"] == "working"
++    assert before["stale"] is True
+     manual = asyncio.create_task(suggestions.refresh_suggestions())
+     await asyncio.sleep(0)
+     release.set()
+-    assert (await manual).status == "error"
++    assert (await first).status == (await manual).status == "error"
+     after = await suggestions.get_suggestions()
+-    assert after["status"] == "error"
++    assert after["status"] == "idle"
+     assert after["stale"] is False
+     assert calls == [1]
+diff --git a/web/tests/side-chat-anchor.spec.tsx b/web/tests/side-chat-anchor.spec.tsx
+--- a/web/tests/side-chat-anchor.spec.tsx
++++ b/web/tests/side-chat-anchor.spec.tsx
+@@ -109,7 +109,11 @@
+ }
+ 
+-const anchor = () => screen.getByTestId("side-chat-anchor");
+-
+-it("moves the anchor with a new selection but keeps it when opened bare", async () => {
++const anchor = () => {
++  const active = screen.getAllByTestId("side-chat-anchor").filter(el => !el.closest("[hidden]"));
++  expect(active).toHaveLength(1);
++  return active[0];
++};
++
++it("opens a separate blank tab without losing a pending quote", async () => {
+   const ref = renderPanel();
+ 
+@@ -123,7 +127,9 @@
+   expect(await screen.findByTestId("side-chat-anchor")).toHaveTextContent("7");
+ 
+-  // Bare open: nothing new is being asked about, so the thread stays put.
++  const previous = anchor();
+   act(() => ref.current!.openSideChatTab({ responder: ada }));
+-  expect(anchor()).toHaveTextContent("7");
++  expect(anchor()).toHaveTextContent("none");
++  expect(previous).toHaveTextContent("7");
++  expect(previous.closest("[hidden]")).not.toBeNull();
+ });
+ 
+@@ -204,6 +210,6 @@
+   expect(anchor()).toHaveTextContent("9");
+ 
+-  // The marker under message 7 was detached, but the tab already points at 9:
+-  // the newest selection wins over the entry point that was removed.
++  // Detaching the previous tab must not change the new selection.
++  expect(screen.getAllByTestId("side-chat-anchor")).toHaveLength(2);
+   act(() => ref.current!.clearSideChatSource("thread-1", 7));
+   expect(anchor()).toHaveTextContent("9");
+diff --git a/web/tests/viewer-launcher.spec.tsx b/web/tests/viewer-launcher.spec.tsx
+--- a/web/tests/viewer-launcher.spec.tsx
++++ b/web/tests/viewer-launcher.spec.tsx
+@@ -129,18 +129,15 @@
+ });
+ 
+-it("asks about a passage in the side chat already talking to that responder", async () => {
++it("keeps each selected passage in a separate named discussion tab", async () => {
+   const { ref } = renderPanel({ conversation });
+   await entered();
+   const ada = { kind: "partner" as const, id: "ada", name: "Ada" };
+-
+   act(() => ref.current!.openSideChatTab({ responder: ada, quote: "rc = fork()" }));
+-  expect(await within(tabBar()).findByRole("button", { name: "Ada" })).toBeVisible();
++  expect(await within(tabBar()).findByRole("button", { name: "Ada · rc = fork()" })).toBeVisible();
+   expect(screen.getByText(/Ada answers here/)).toBeVisible();
+-
+-  // Another passage for Ada joins the thread already open with Ada; Dito gets one of its own.
+   act(() => ref.current!.openSideChatTab({ responder: ada, quote: "execve()" }));
+-  expect(within(tabBar()).getAllByRole("button", { name: "Ada" })).toHaveLength(1);
++  expect(within(tabBar()).getAllByRole("button", { name: /^Ada · / })).toHaveLength(2);
+   act(() => ref.current!.openSideChatTab({ quote: "execve()" }));
+-  expect(await within(tabBar()).findByRole("button", { name: "Dito" })).toBeVisible();
++  expect(await within(tabBar()).findByRole("button", { name: "追问 · execve()" })).toBeVisible();
+ });
+ 

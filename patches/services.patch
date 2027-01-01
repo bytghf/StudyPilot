@@ -1,0 +1,2210 @@
+diff --git a/deeptutor/services/calendar/layers.py b/deeptutor/services/calendar/layers.py
+--- a/deeptutor/services/calendar/layers.py
++++ b/deeptutor/services/calendar/layers.py
+@@ -76,5 +76,5 @@
+     practice = PracticeStore(get_sqlite_session_store().db_path)
+     # The database is already workspace-scoped; match PracticeStore’s live-entry filter.
+-    scope = "(n.session_id IS NULL OR s.deleted_at IS NULL)"
++    scope = "(n.session_id IS NULL OR s.deleted_at IS NULL) AND COALESCE(n.result, '') != 'voided'"
+     with practice.connect() as db:
+         # SQL fragments are local constants; both time bounds use parameters.
+diff --git a/deeptutor/services/chat_hints.py b/deeptutor/services/chat_hints.py
+--- a/deeptutor/services/chat_hints.py
++++ b/deeptutor/services/chat_hints.py
+@@ -102,4 +102,34 @@
+ 
+ 
++def _plain_conversation(messages: list[dict]) -> bool:
++    """A background task model has no grant to reuse a document or its answers."""
++    seen_user = False
++    for message in messages:
++        if message.get("attachments") or not isinstance(message.get("content"), str):
++            return False
++        if message["role"] == "assistant":
++            if not seen_user:
++                return False
++            continue
++        metadata = message.get("metadata")
++        if not isinstance(metadata, dict):
++            return False
++        snapshot = metadata.get("request_snapshot") or metadata.get("requestSnapshot")
++        if not isinstance(snapshot, dict) or (
++            snapshot.get("materialUnresolved") is not False
++            or snapshot.get("materialSources") != []
++            or snapshot.get("capability") not in (None, "", "chat")
++            or any(snapshot.get(key) for key in (
++                "knowledgeBases", "knowledge_bases", "kbDocumentScope", "kb_document_scope",
++                "attachments", "readingMaterialId", "noteDocumentId", "masteryPathId",
++                "timedMediaId", "readingSelection", "selectionTutorContext", "followupQuestionContext",
++            ))
++            or any(value for key, value in snapshot.items() if key.endswith(("References", "_references")))
++        ):
++            return False
++        seen_user = True
++    return seen_user
++
++
+ async def _collect(session_id: str) -> _Material:
+     if not session_id:
+@@ -120,4 +150,7 @@
+         if isinstance(message, dict) and str(message.get("role")) in {"user", "assistant"}
+     ]
++    # Check before truncation and cache lookup. Later answers can quote older files.
++    if not _plain_conversation(messages):
++        return _Material(transcript=[], transcript_length=0)
+     tail: list[tuple[str, str]] = []
+     for message in messages[-_HISTORY_TURNS:]:
+diff --git a/deeptutor/services/config/model_catalog.py b/deeptutor/services/config/model_catalog.py
+--- a/deeptutor/services/config/model_catalog.py
++++ b/deeptutor/services/config/model_catalog.py
+@@ -26,4 +26,5 @@
+     normalize_embedding_endpoint_for_display,
+ )
++from . import catalog_crypto
+ 
+ # Fallback only — frozen at admin scope at import time. Production code should
+@@ -42,4 +43,44 @@
+     normalized = name.lower()
+     return any(hint in normalized for hint in _SECRET_FIELD_HINTS)
++
++
++def _credential_fields(catalog: dict[str, Any]) -> Iterator[tuple[dict[str, Any], str]]:
++    """与原有 API 脱敏范围一致：仅处理连接及服务配置中的凭据字段。"""
++    profiles = list(catalog.get("connections", []) or [])
++    for service in (catalog.get("services") or {}).values():
++        if isinstance(service, dict):
++            profiles.extend(service.get("profiles", []) or [])
++    for profile in profiles:
++        if isinstance(profile, dict):
++            for field in profile:
++                if field == "extra_headers" or _is_secret_field(field):
++                    yield profile, field
++
++
++def _has_credential(value: Any) -> bool:
++    return isinstance(value, (str, list, dict)) and bool(value) and value != CATALOG_SECRET_MASK
++
++
++def encrypt_catalog_credentials(catalog: dict[str, Any]) -> dict[str, Any]:
++    """持久化副本使用 Windows 用户绑定加密，运行时结构不变。"""
++    stored = deepcopy(catalog)
++    if catalog_crypto.supported():
++        for profile, field in _credential_fields(stored):
++            value = profile[field]
++            if _has_credential(value):
++                profile[field] = catalog_crypto.protect_value(value)
++    return stored
++
++
++def decrypt_catalog_credentials(catalog: dict[str, Any]) -> bool:
++    """将磁盘数据解密到内存，返回是否发现待迁移的旧明文。"""
++    legacy = False
++    for profile, field in _credential_fields(catalog):
++        value = profile[field]
++        if catalog_crypto.is_protected(value):
++            profile[field] = catalog_crypto.unprotect_value(value)
++        elif catalog_crypto.supported() and _has_credential(value):
++            legacy = True
++    return legacy
+ 
+ 
+@@ -343,24 +384,9 @@
+ 
+     def load(self) -> dict[str, Any]:
+-        # Reads may migrate defaults. Serialize the complete read/migrate/write
+-        # with settings updates so an older snapshot cannot overwrite a save
+-        # or hold the destination open during this instance's replace (#1984).
+-        with self._interprocess_lock():
+-            loaded = self._read_existing_catalog()
+-            if loaded:
+-                catalog = _default_catalog()
+-                catalog.update({k: v for k, v in loaded.items() if k != "services"})
+-                catalog["services"].update(loaded.get("services", {}))
+-                merged_defaults = catalog != loaded
+-                before = deepcopy(catalog)
+-                self._normalize(catalog)
+-                if merged_defaults or catalog != before:
+-                    self.save(catalog)
+-                return catalog
+-
+-            catalog = _default_catalog()
+-            self._normalize(catalog)
+-            self.save(catalog)
+-            return catalog
++        # Use the same local profile for the workspace, task models and ordinary chat.
++        from deeptutor.services.study_deepseek import catalog
++        current = catalog(_default_catalog())
++        self._normalize(current)
++        return current
+ 
+     def _read_existing_catalog(self) -> dict[str, Any]:
+@@ -374,24 +400,5 @@
+ 
+     def save(self, catalog: dict[str, Any]) -> dict[str, Any]:
+-        with self._interprocess_lock():
+-            normalized = deepcopy(catalog)
+-            self._normalize(normalized)
+-            self.path.parent.mkdir(parents=True, exist_ok=True)
+-            fd, temp_name = tempfile.mkstemp(
+-                prefix=f".{self.path.name}.",
+-                suffix=".tmp",
+-                dir=self.path.parent,
+-            )
+-            temp_path = Path(temp_name)
+-            try:
+-                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+-                    json.dump(normalized, handle, indent=2, ensure_ascii=False)
+-                    handle.write("\n")
+-                    handle.flush()
+-                    os.fsync(handle.fileno())
+-                os.replace(temp_path, self.path)
+-            finally:
+-                temp_path.unlink(missing_ok=True)
+-            return normalized
++        raise ValueError("模型目录只读，请从 DeepSeek 设置页修改密钥。")
+ 
+     def update(self, mutator: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
+diff --git a/deeptutor/services/config/settings_draft.py b/deeptutor/services/config/settings_draft.py
+--- a/deeptutor/services/config/settings_draft.py
++++ b/deeptutor/services/config/settings_draft.py
+@@ -36,5 +36,10 @@
+ from deeptutor.services.path_service import get_path_service
+ 
+-from .model_catalog import redact_catalog_secrets, restore_catalog_secrets
++from .model_catalog import (
++    decrypt_catalog_credentials,
++    encrypt_catalog_credentials,
++    redact_catalog_secrets,
++    restore_catalog_secrets,
++)
+ 
+ DRAFT_VERSION = 1
+@@ -81,4 +86,6 @@
+         if not isinstance(draft.get("extensions"), dict):
+             draft["extensions"] = {}
++        if isinstance(draft.get("catalog"), dict):
++            decrypt_catalog_credentials(draft["catalog"])
+         return draft
+ 
+@@ -91,4 +98,7 @@
+             normalized["version"] = DRAFT_VERSION
+             normalized["updated_at"] = _now()
++            stored = deepcopy(normalized)
++            if isinstance(stored.get("catalog"), dict):
++                stored["catalog"] = encrypt_catalog_credentials(stored["catalog"])
+             self.path.parent.mkdir(parents=True, exist_ok=True)
+             fd, temp_name = tempfile.mkstemp(
+@@ -98,5 +108,5 @@
+             try:
+                 with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+-                    json.dump(normalized, handle, indent=2, ensure_ascii=False)
++                    json.dump(stored, handle, indent=2, ensure_ascii=False)
+                     handle.write("\n")
+                     handle.flush()
+diff --git a/deeptutor/services/config/settings_spec.py b/deeptutor/services/config/settings_spec.py
+--- a/deeptutor/services/config/settings_spec.py
++++ b/deeptutor/services/config/settings_spec.py
+@@ -626,5 +626,7 @@
+             )
+         )
+-        vectors = await asyncio.wait_for(client.embed(["ping"]), timeout=_PROBE_TIMEOUT_SECONDS)
++        vectors = await asyncio.wait_for(
++            client.embed(["ping"], input_type="probe"), timeout=_PROBE_TIMEOUT_SECONDS
++        )
+         if not vectors or not vectors[0]:
+             return ProbeResult(ok=False, detail="The endpoint returned an empty embedding.")
+diff --git a/deeptutor/services/config/test_runner.py b/deeptutor/services/config/test_runner.py
+--- a/deeptutor/services/config/test_runner.py
++++ b/deeptutor/services/config/test_runner.py
+@@ -3,5 +3,5 @@
+ import asyncio
+ from dataclasses import dataclass, field
+-import json
++from datetime import datetime
+ import threading
+ from threading import Lock
+@@ -11,5 +11,4 @@
+ 
+ from .context_window_detection import detect_context_window
+-from .embedding_endpoint import redact_embedding_endpoint_for_display
+ from .model_catalog import get_model_catalog_service, redact_catalog_secrets
+ from .provider_runtime import (
+@@ -17,14 +16,104 @@
+     resolve_llm_runtime_config,
+     resolve_search_runtime_config,
+-    supported_search_providers_hint,
+ )
+ 
+ 
+-def _redact(value: str) -> str:
+-    if not value:
+-        return "(empty)"
+-    if len(value) <= 8:
+-        return "****"
+-    return f"{value[:4]}...{value[-4:]}"
++# 仅限设置页单次连接验证。常规对话仍按原有模型策略运行。
++PROBE_TIMEOUT_SECONDS = 90
++
++
++async def _probe_completion(run: TestRun, llm_config: Any, **kwargs: Any) -> str:
++    from deeptutor.services.llm.connection_probe import ConnectionProbe, active_probe
++    from deeptutor.services.llm.factory import complete_with_config
++
++    if run.cancelled:
++        raise asyncio.CancelledError
++    probe = ConnectionProbe()
++    token = active_probe.set(probe)
++    deadline = asyncio.timeout(PROBE_TIMEOUT_SECONDS)
++    try:
++        async with deadline:
++            result = await complete_with_config(llm_config, max_retries=0, **kwargs)
++        if deadline.expired():
++            raise TimeoutError
++        return result
++    except Exception as exc:
++        # 不把异常文本、远端返回值、地址和模型名称带入网页事件。
++        reason = probe.failure_message()
++        # SDK 可能把 401、429 等明确拒绝降成一般错误，优先按真实 HTTP 状态提示。
++        if probe.status is not None and probe.status >= 400:
++            reason = _diagnostic_message(_StatusError(probe.status))
++        if reason or deadline.expired() or probe.duplicate:
++            prefix = "模型连接测试已超时。" if deadline.expired() else ""
++            hint = "已阻止重复发送。" if probe.duplicate else ""
++            if deadline.expired() or probe.status is None or probe.status < 400 or probe.status >= 500:
++                hint += "再次测试前请核对调用记录和费用。"
++            raise _ProbeFailure(prefix + (reason or "") + hint) from exc
++        raise
++    finally:
++        active_probe.reset(token)
++        if probe.request_ms is not None:
++            run.emit("info", "已记录本次连接的响应状态和耗时。", transport=probe.snapshot())
++
++
++class _StatusError(Exception):
++    def __init__(self, status: int) -> None:
++        self.status_code = status
++
++
++class _ProbeFailure(Exception):
++    """只接收上方固定的中文提示。"""
++
++
++class _ProbeResponseError(ValueError):
++    """服务已响应，但连接测试未获得符合预期的数据。"""
++
++
++def _diagnostic_message(exc: Exception) -> str:
++    """仅从错误类型和状态码选择固定提示，避免向事件流写入请求、回复或异常原文。"""
++    import httpx
++    import requests
++
++    from deeptutor.services.budget import BudgetError
++    from deeptutor.services.llm.exceptions import (
++        LLMConfigError,
++        LLMOperationPaused,
++        LLMReasoningBudgetExhausted,
++        ProviderQuotaExceededError,
++    )
++    from deeptutor.services.llm.failover import classify_error
++
++    if isinstance(exc, _ProbeFailure):
++        return str(exc)
++    if isinstance(exc, BudgetError):
++        return "费用检查未通过，请在设置中核对模型计价、预算余额和账本状态。"
++    if isinstance(exc, LLMOperationPaused):
++        return "请求已暂停，服务商可能仍在处理。请先核对调用记录，避免重复计费。"
++    if isinstance(exc, LLMReasoningBudgetExhausted):
++        return "模型已用尽输出额度，未生成可见回复。请检查推理设置和输出上限。"
++    if isinstance(exc, _ProbeResponseError):
++        return "服务已响应，但返回内容为空或格式异常。请检查模型和请求格式。"
++
++    status = getattr(exc, "status_code", None) or getattr(
++        getattr(exc, "response", None), "status_code", None
++    )
++    category = classify_error(exc)
++    if isinstance(exc, (TimeoutError, httpx.TimeoutException, requests.Timeout)) or status in (408, 504):
++        return "连接测试超时。请检查网络和服务状态，重试前先核对调用记录。"
++    if category == "auth" or status in (401, 403):
++        return "身份验证失败或没有权限，请检查密钥和模型访问权限。"
++    if isinstance(exc, ProviderQuotaExceededError) or status == 402:
++        return "服务商额度不足，请核对账户余额和可用额度。"
++    if category == "rate_limit" or status == 429:
++        return "服务商限制了请求频率，请稍后再试。"
++    if category == "model_missing" or status == 404:
++        return "未找到模型或接口，请核对模型名称和服务地址。"
++    if category == "server" or (isinstance(status, int) and 500 <= status < 600):
++        return "服务商暂时无法处理请求，请稍后检查服务状态。"
++    if category == "transport" or isinstance(exc, requests.ConnectionError):
++        return "无法连接到服务，请检查网络、代理和服务地址。"
++    if isinstance(exc, (ValueError, LLMConfigError)) or status in (400, 422):
++        return "配置或请求参数无效，请核对模型、服务地址、凭据和接口类型。"
++    return "连接测试失败，请检查服务配置和网络状态。"
+ 
+ 
+@@ -54,4 +143,5 @@
+     # A caller-supplied catalog is a draft, not authorization to apply it.
+     persist_results: bool = True
++    _language_task: asyncio.Task | None = field(default=None, init=False, repr=False, compare=False)
+ 
+     def emit(self, kind: str, message: str, **extra: Any) -> None:
+@@ -91,6 +181,5 @@
+         with self._lock:
+             self._runs[run.id] = run
+-        resolved = catalog or get_model_catalog_service().load()
+-        thread = threading.Thread(target=self._run_sync, args=(run, resolved), daemon=True)
++        thread = threading.Thread(target=self._run_sync, args=(run, catalog), daemon=True)
+         thread.start()
+         return run
+@@ -111,32 +200,47 @@
+         if run is None:
+             return False
+-        run.cancelled = True
++        with run.lock:
++            if run.cancelled:
++                return True
++            run.cancelled = True
++            task = run._language_task
++        if task is not None:
++            try:
++                task.get_loop().call_soon_threadsafe(task.cancel)
++            except RuntimeError:
++                # 连接测试可能已在另一线程收尾。
++                pass
+         return True
+ 
+-    def _run_sync(self, run: TestRun, catalog: dict[str, Any]) -> None:
++    async def _language_test(self, run: TestRun, catalog: dict[str, Any]) -> None:
++        with run.lock:
++            run._language_task = asyncio.current_task()
++        try:
++            if not run.cancelled:
++                action = self._test_llm if run.service == "llm" else self._test_task
++                await action(run, catalog)
++        except asyncio.CancelledError:
++            if not run.cancelled:
++                raise
++        finally:
++            with run.lock:
++                run._language_task = None
++
++    def _run_sync(self, run: TestRun, catalog: dict[str, Any] | None) -> None:
+         try:
+             service = run.service
+-            profile = get_model_catalog_service().get_active_profile(catalog, service)
+-            model = get_model_catalog_service().get_active_model(catalog, service)
+-
+-            run.emit("info", "Preparing configuration snapshot.")
++            run.emit("info", "正在准备连接测试。")
++            store = get_model_catalog_service()
++            # 仅未提供草稿时读取已保存配置，读取失败同样返回安全诊断。
++            if catalog is None:
++                catalog = store.load()
++            profile = store.get_active_profile(catalog, service)
++            model = store.get_active_model(catalog, service)
+             if profile:
+-                run.emit(
+-                    "config",
+-                    "Using active profile.",
+-                    profile={
+-                        "name": profile.get("name", ""),
+-                        "base_url": profile.get("base_url", ""),
+-                        "binding": profile.get("binding") or profile.get("provider"),
+-                        "api_key": _redact(str(profile.get("api_key", ""))),
+-                        "api_version": profile.get("api_version", ""),
+-                    },
+-                    model=model,
+-                )
+-
+-            if service == "llm":
+-                asyncio.run(self._test_llm(run, catalog))
+-            elif service == "task":
+-                asyncio.run(self._test_task(run, catalog))
++                # 档案和模型含用户自定义字段，名称、请求头及地址都可能包含凭据。
++                run.emit("config", "已读取当前选择的配置。")
++
++            if service in {"llm", "task"}:
++                asyncio.run(self._language_test(run, catalog))
+             elif service == "embedding":
+                 asyncio.run(self._test_embedding(run, model or {}, catalog))
+@@ -153,14 +257,21 @@
+             else:
+                 raise ValueError(f"Unsupported service: {service}")
+-            if not run.cancelled and run.status == "running":
++            if run.cancelled and service in {"llm", "task"} and run.status == "running":
++                run.status = "failed"
++                run.emit("failed", "连接测试已取消。已发出的请求可能计费，请核对调用记录。")
++            elif not run.cancelled and run.status == "running":
+                 run.status = "completed"
+                 message = {
+-                    "stt": "Speech endpoint responded to a silent connection probe. Recognition quality was not tested.",
+-                    "videogen": "Video task submitted. Generation and playback were not verified.",
+-                }.get(service, f"{service.upper()} test completed successfully.")
++                    "stt": "静音片段连接测试通过，尚未验证语音识别质量。",
++                    "videogen": "视频任务已提交，尚未验证生成结果和播放效果。",
++                }.get(service, "连接测试通过。")
+                 run.emit("completed", message)
+         except Exception as exc:
+             run.status = "failed"
+-            run.emit("failed", str(exc))
++            message = (
++                "请在多模态生成设置中查看单张费用并确认发送。"
++                if run.service == "imagegen" else _diagnostic_message(exc)
++            )
++            run.emit("failed", message)
+ 
+     def _persist_embedding_dimension(
+@@ -235,7 +346,6 @@
+         from deeptutor.services.llm import get_token_limit_kwargs
+         from deeptutor.services.llm.config import LLMConfig
+-        from deeptutor.services.llm.factory import complete_with_config
+-
+-        run.emit("info", "Loading LLM config from the active catalog selection.")
++
++        run.emit("info", "正在读取语言模型配置。")
+         resolved = resolve_llm_runtime_config(catalog=catalog, service_name=run.service)
+         llm_config = LLMConfig(
+@@ -253,8 +363,4 @@
+             reasoning_effort=resolved.reasoning_effort,
+         )
+-        run.emit(
+-            "info", f"Resolved model `{llm_config.model}` with binding `{llm_config.binding}`."
+-        )
+-        run.emit("info", f"Request target: {llm_config.base_url}")
+         # Reasoning models spend part of the budget on internal thinking;
+         # too tight a cap makes them return empty content. Configurable
+@@ -268,9 +374,9 @@
+             llm_config.model, max_tokens=max_tokens
+         )
+-        run.emit("info", f"Token options: {json.dumps(token_kwargs)}")
++        run.emit("info", f"本次测试最多输出 {max_tokens} 个词元。")
+         if llm_config.reasoning_effort:
+-            run.emit("info", f"Reasoning effort: {llm_config.reasoning_effort}")
+-        response = await complete_with_config(
+-            llm_config,
++            run.emit("info", "已应用所选的推理强度。")
++        response = await _probe_completion(
++            run, llm_config,
+             prompt="Reply with OK.",
+             system_prompt="This is a connection test. Respond briefly.",
+@@ -278,37 +384,33 @@
+             **token_kwargs,
+         )
+-        snippet = (response or "").strip()
+-        run.emit("response", "Received LLM response.", snippet=snippet[:400])
+-        if not snippet:
+-            raise ValueError("LLM returned an empty response.")
+-        run.emit(
+-            "info",
+-            (
+-                "Basic LLM completion succeeded. Chat additionally validates "
+-                "streaming and provider tool compatibility at runtime."
+-            ),
+-        )
+-
+-        run.emit("info", "Detecting model context window.")
+-        detection = await detect_context_window(
+-            llm_config,
+-            on_log=lambda message: run.emit("info", message),
+-        )
++        if not (response or "").strip():
++            raise _ProbeResponseError("LLM returned an empty response.")
++        run.emit("response", "已收到语言模型回复。")
++        run.emit("info", "语言模型基础测试通过。流式输出和工具兼容性仍需在对话中验证。")
++
++        run.emit("info", "正在检测模型的上下文窗口。")
++        # 元数据查询的调试日志可能包含完整地址及异常信息，不转发到网页。
++        try:
++            async with asyncio.timeout(15):
++                detection = await detect_context_window(llm_config)
++        except TimeoutError:
++            run.emit("info", "模型已回复，上下文容量检测超时。保留现有设置。")
++            return
++        descriptions = {
++            "metadata": "容量来自服务商元数据。",
++            "known_model": "容量来自本地已知模型列表。",
++            "default": "未能确认模型容量，暂用保守估计值。",
++        }
++        source = detection.source if detection.source in descriptions else "default"
++        context_window = int(detection.context_window)
+         run.emit(
+             "context_window",
+-            (
+-                f"Context capacity unknown; conservative budget {detection.context_window} tokens."
+-                if detection.source == "default"
+-                else f"Detected context window {detection.context_window} tokens ({detection.source})."
+-            ),
+-            context_window=detection.context_window,
+-            source=detection.source,
+-            detail=detection.detail,
+-            detected_at=detection.detected_at,
+-        )
+-        run.emit(
+-            "info",
+-            "Context window detection is available in Settings and was not written automatically.",
+-        )
++            f"上下文窗口为 {context_window} 个词元。{descriptions[source]}",
++            context_window=context_window,
++            source=source,
++            detail=descriptions[source],
++            detected_at=datetime.fromisoformat(detection.detected_at).isoformat(),
++        )
++        run.emit("info", "可在设置中手动采用检测结果，本次测试未修改配置。")
+ 
+     async def _test_task(self, run: TestRun, catalog: dict[str, Any]) -> None:
+@@ -319,26 +421,20 @@
+             run.emit(
+                 "completed",
+-                "No global task model is configured; background tasks inherit the main LLM.",
++                "未配置全局任务模型，后台任务沿用主语言模型。本次未发送请求。",
+             )
+             return
+ 
+         from deeptutor.services.llm.config import get_token_limit_kwargs
+-        from deeptutor.services.llm.factory import complete_with_config
+         from deeptutor.services.model_selection.runtime import llm_config_from_resolved
+ 
+-        run.emit("info", "Loading task model config from the active catalog selection.")
++        run.emit("info", "正在读取任务模型配置。")
+         resolved = resolve_llm_runtime_config(catalog=catalog, service_name="task")
+         llm_config = llm_config_from_resolved(resolved)
+-        run.emit(
+-            "info",
+-            f"Resolved task model `{llm_config.model}` with binding `{llm_config.binding}`.",
+-        )
+-        run.emit("info", f"Request target: {llm_config.base_url}")
+         # Mirror the production calls (conversation titles, composer starting
+         # points): short prompt, tiny token budget, no context-window probe.
+-        run.emit("info", "Generating a title-style probe response (short, bounded).")
++        run.emit("info", "正在测试短标题生成。")
+         token_kwargs: dict[str, Any] = get_token_limit_kwargs(llm_config.model, max_tokens=80)
+-        response = await complete_with_config(
+-            llm_config,
++        response = await _probe_completion(
++            run, llm_config,
+             prompt=(
+                 "Write a title of at most four words for a conversation about: "
+@@ -348,13 +444,8 @@
+             **token_kwargs,
+         )
+-        snippet = (response or "").strip()
+-        run.emit("response", "Received task model response.", snippet=snippet[:400])
+-        if not snippet:
+-            raise ValueError("Task model returned an empty response.")
+-        run.emit(
+-            "info",
+-            "Task model completion succeeded. Conversation titles and composer "
+-            "starting points use this same path at runtime.",
+-        )
++        if not (response or "").strip():
++            raise _ProbeResponseError("Task model returned an empty response.")
++        run.emit("response", "已收到任务模型回复。")
++        run.emit("info", "任务模型测试通过。生成对话标题和输入建议时将使用相同的调用方式。")
+ 
+     async def _test_embedding(
+@@ -364,5 +455,5 @@
+         from deeptutor.services.embedding.config import EmbeddingConfig
+ 
+-        run.emit("info", "Loading embedding config from the active catalog selection.")
++        run.emit("info", "正在读取向量模型配置。")
+         resolved = resolve_embedding_runtime_config(catalog=catalog)
+         catalog_dim = _coerce_int(model.get("dimension"), 0, minimum=0)
+@@ -388,16 +479,5 @@
+             batch_delay=max(0.0, resolved.batch_delay),
+         )
+-        run.emit(
+-            "info", f"Resolved embedding model `{config.model}` with binding `{config.binding}`."
+-        )
+-        run.emit(
+-            "info",
+-            "Request target (POSTed exactly as shown in Settings): "
+-            f"{redact_embedding_endpoint_for_display(config.base_url)}",
+-        )
+-        run.emit(
+-            "info",
+-            "Probing native max dimension with a small batch (sending no `dimensions=` param).",
+-        )
++        run.emit("info", "正在用两段测试文本检测模型的原生向量维度。")
+         client = EmbeddingClient(config)
+         probe_texts = [
+@@ -405,15 +485,15 @@
+             "DeepTutor retrieval batch probe",
+         ]
+-        vectors = await client.embed(probe_texts)
++        vectors = await client.embed(probe_texts, input_type="probe")
+         if len(vectors) != len(probe_texts):
+-            raise ValueError(
++            raise _ProbeResponseError(
+                 "Embedding service returned an unexpected number of vectors "
+                 f"(expected {len(probe_texts)}, got {len(vectors)})."
+             )
+         if any(not vector for vector in vectors):
+-            raise ValueError("Embedding service returned an empty vector.")
++            raise _ProbeResponseError("Embedding service returned an empty vector.")
+         detected_dim = len(vectors[0])
+         if any(len(vector) != detected_dim for vector in vectors):
+-            raise ValueError("Embedding service returned inconsistent vector dimensions.")
++            raise _ProbeResponseError("Embedding service returned inconsistent vector dimensions.")
+ 
+         capabilities = self._capabilities_from_adapter(client.adapter, config.model)
+@@ -429,21 +509,18 @@
+         active_source = "detected"
+         if catalog_dim and catalog_dim != detected_dim:
+-            active_message = (
+-                f"Catalog dim {catalog_dim}d overwritten with API probe value {detected_dim}d."
+-            )
++            active_message = f"检测到 {detected_dim} 维向量，将更新原有的 {catalog_dim} 维设置。"
+         else:
+-            active_message = f"Active dim {detected_dim}d set from API probe."
++            active_message = f"已检测到 {detected_dim} 维向量。"
+         if not run.persist_results:
+-            active_message = f"Detected {detected_dim}d. Model settings have not been changed."
++            active_message = f"已检测到 {detected_dim} 维向量，本次未修改模型设置。"
+ 
+         run.emit(
+             "capabilities",
+             (
+-                f"Probe returned {detected_dim}d. "
++                f"服务返回 {detected_dim} 维向量。"
+                 + (
+-                    f"Static catalog: default {default_dim}d, "
+-                    f"supported {supported or '(fixed)'}, model recognized."
++                    f"本地模型目录默认维度为 {default_dim}，可选维度为 {supported or '固定维度'}。"
+                     if model_known
+-                    else "Static catalog: model not recognized — using probe value as the only signal."
++                    else "本地模型目录未收录此模型，维度以实测结果为准。"
+                 )
+             ),
+@@ -459,5 +536,5 @@
+         run.emit(
+             "response",
+-            "Embedding vector received.",
++            "已收到向量，数量和维度一致。",
+             actual_dimension=detected_dim,
+             expected_dimension=catalog_dim or None,
+@@ -483,13 +560,10 @@
+         # must never promote its catalog (including provider/model selection).
+         if run.persist_results:
+-            saved_catalog = self._persist_embedding_dimension(catalog, model, detected_dim)
+-            run.emit(
+-                "catalog",
+-                "Saved detected embedding dimension to model_catalog.json.",
+-                catalog=saved_catalog,
+-            )
++            self._persist_embedding_dimension(catalog, model, detected_dim)
++            # 目录即使掩盖了密钥，仍含其他服务的地址和自定义字段。
++            run.emit("catalog", "已将检测到的向量维度保存到模型目录。", active_dim=detected_dim)
+         else:
+             run.emit(
+-                "info", "Draft tested. Select the detected dimension in settings before applying."
++                "info", "草稿测试完成。应用前请在设置中选择检测到的维度。"
+             )
+ 
+@@ -509,6 +583,5 @@
+         run.emit(
+             "response",
+-            "Search result received.",
+-            answer_preview=result.answer[:240],
++            "已收到搜索结果。",
+             citation_count=len(result.citations),
+             search_result_count=len(result.search_results),
+@@ -516,25 +589,15 @@
+ 
+     async def _test_tts(self, run: TestRun, catalog: dict[str, Any]) -> None:
+-        import base64
+-
+         from deeptutor.services.config.provider_runtime import resolve_tts_runtime_config
+         from deeptutor.services.voice import synthesize_speech
+ 
+-        run.emit("info", "Loading TTS config from the active catalog selection.")
+-        resolved = resolve_tts_runtime_config(catalog=catalog)
+-        run.emit(
+-            "info",
+-            f"Resolved model `{resolved.model}` (provider `{resolved.provider_name}`, "
+-            f"voice `{resolved.voice or '(default)'}`).",
+-        )
+-        run.emit("info", f"Request target: {resolved.base_url}")
++        run.emit("info", "正在读取语音合成配置。")
++        resolve_tts_runtime_config(catalog=catalog)
+         sample = "DeepTutor voice check. 这是一段语音合成测试。"
+-        run.emit("info", "Synthesizing a short sample clip.")
+-        audio, content_type = await synthesize_speech(sample, catalog=catalog)
++        run.emit("info", "正在合成测试音频。")
++        audio, _ = await synthesize_speech(sample, catalog=catalog)
+         run.emit(
+             "response",
+-            f"Received {len(audio)} bytes of {content_type}.",
+-            audio_base64=base64.b64encode(audio).decode("ascii"),
+-            content_type=content_type,
++            f"已收到 {len(audio)} 字节的测试音频。",
+             bytes=len(audio),
+         )
+@@ -547,12 +610,6 @@
+         from deeptutor.services.voice import transcribe_audio
+ 
+-        run.emit("info", "Loading STT config from the active catalog selection.")
+-        resolved = resolve_stt_runtime_config(catalog=catalog)
+-        run.emit(
+-            "info",
+-            f"Resolved model `{resolved.model}` (provider `{resolved.provider_name}`, "
+-            f"style `{resolved.request_style}`).",
+-        )
+-        run.emit("info", f"Request target: {resolved.base_url}")
++        run.emit("info", "正在读取语音识别配置。")
++        resolve_stt_runtime_config(catalog=catalog)
+ 
+         # One second of 16 kHz mono silence — a valid WAV that exercises the
+@@ -565,6 +622,6 @@
+             wav.setframerate(16000)
+             wav.writeframes(b"\x00\x00" * 16000)
+-        run.emit("info", "Uploading a 1s silent probe clip to validate the endpoint.")
+-        transcript = await transcribe_audio(
++        run.emit("info", "正在上传一秒钟的静音片段以验证连接。")
++        await transcribe_audio(
+             buffer.getvalue(),
+             catalog=catalog,
+@@ -572,40 +629,9 @@
+             content_type="audio/wav",
+         )
+-        run.emit(
+-            "response",
+-            "Transcription endpoint responded successfully.",
+-            snippet=(transcript or "(empty — expected for a silent clip)")[:200],
+-        )
++        run.emit("response", "语音识别服务已响应。")
+ 
+     async def _test_imagegen(self, run: TestRun, catalog: dict[str, Any]) -> None:
+-        import base64
+-
+-        from deeptutor.services.config.provider_runtime import resolve_imagegen_runtime_config
+-        from deeptutor.services.imagegen import generate_image
+-
+-        run.emit("info", "Loading image-generation config from the active catalog selection.")
+-        resolved = resolve_imagegen_runtime_config(catalog=catalog)
+-        run.emit(
+-            "info",
+-            f"Resolved model `{resolved.model}` (provider `{resolved.provider_name}`, "
+-            f"size `{resolved.size or '(default)'}`).",
+-        )
+-        run.emit("info", f"Request target: {resolved.base_url}")
+-        run.emit("info", "Generating a single test image (this is a billable call).")
+-        images = await generate_image(
+-            "A small minimalist test icon of a blue book on a white background.",
+-            catalog=catalog,
+-            n=1,
+-        )
+-        if not images:
+-            raise ValueError("Image provider returned no images.")
+-        image_bytes, content_type = images[0]
+-        run.emit(
+-            "response",
+-            f"Received {len(image_bytes)} bytes of {content_type}.",
+-            image_base64=base64.b64encode(image_bytes).decode("ascii"),
+-            content_type=content_type,
+-            bytes=len(image_bytes),
+-        )
++        # 旧通用测试入口没有逐张报价与确认步骤，不允许后台直接扣费。
++        raise ValueError("请在设置的多模态生成页面查看单张费用并确认发送。")
+ 
+     async def _test_videogen(self, run: TestRun, catalog: dict[str, Any]) -> None:
+@@ -613,23 +639,12 @@
+         from deeptutor.services.videogen import probe_video
+ 
+-        run.emit("info", "Loading video-generation config from the active catalog selection.")
+-        resolved = resolve_videogen_runtime_config(catalog=catalog)
++        run.emit("info", "正在读取视频生成配置。")
++        resolve_videogen_runtime_config(catalog=catalog)
+         run.emit(
+             "info",
+-            f"Resolved model `{resolved.model}` (provider `{resolved.provider_name}`, "
+-            f"adapter `{resolved.adapter}`).",
+-        )
+-        run.emit("info", f"Request target: {resolved.base_url}")
+-        run.emit(
+-            "info",
+-            "Submitting a probe task to validate endpoint + auth + model. "
+-            "The render is not awaited (it is slow and billable).",
+-        )
+-        task_id = await probe_video("A short test clip of a calm ocean wave.", catalog=catalog)
+-        run.emit(
+-            "response",
+-            "Video task accepted — connection is valid.",
+-            task_id=task_id,
+-        )
++            "正在提交视频测试任务，可能产生费用。本次只验证任务受理情况。",
++        )
++        await probe_video("A short test clip of a calm ocean wave.", catalog=catalog)
++        run.emit("response", "视频生成服务已受理任务。")
+ 
+ 
+diff --git a/deeptutor/services/llm/config.py b/deeptutor/services/llm/config.py
+--- a/deeptutor/services/llm/config.py
++++ b/deeptutor/services/llm/config.py
+@@ -56,4 +56,5 @@
+     max_concurrency: int
+     requests_per_minute: int
++    declared_vision: bool | None
+     traffic_controller: "TrafficController" | None
+ 
+@@ -133,4 +134,6 @@
+     requests_per_minute: int = 600
+     traffic_controller: TrafficController | None = None
++    # 同名模型可在不同配置中声明不同能力，按本次解析结果判断。
++    declared_vision: bool | None = None
+ 
+     def __post_init__(self) -> None:
+@@ -233,4 +236,5 @@
+         reasoning_effort=resolved.reasoning_effort,
+         context_window=resolved.context_window,
++        declared_vision=getattr(resolved, "capabilities", {}).get("vision"),
+     )
+ 
+diff --git a/deeptutor/services/llm/factory.py b/deeptutor/services/llm/factory.py
+--- a/deeptutor/services/llm/factory.py
++++ b/deeptutor/services/llm/factory.py
+@@ -10,4 +10,5 @@
+ 
+ from deeptutor.config.settings import settings
++from deeptutor.services.budget import BudgetError
+ from deeptutor.services.keypool import primary_api_key
+ from deeptutor.services.provider_registry import (
+@@ -461,4 +462,6 @@
+         else:
+             response = await _attempt(config)
++    except BudgetError:
++        raise
+     except Exception as exc:
+         raise map_error(exc, provider=config.provider_name) from exc
+@@ -740,4 +743,6 @@
+                     )
+                 )
++        except BudgetError as exc:
++            await queue.put(exc)
+         except Exception as exc:
+             await queue.put(map_error(exc, provider=config.provider_name))
+diff --git a/deeptutor/services/llm/failover.py b/deeptutor/services/llm/failover.py
+--- a/deeptutor/services/llm/failover.py
++++ b/deeptutor/services/llm/failover.py
+@@ -181,5 +181,5 @@
+     # Partial output already reached the user: replaying it on another provider
+     # would splice two answers together.
+-    if getattr(exc, "partial_response", False):
++    if getattr(exc, "partial_response", False) or getattr(exc, "retryable", None) is False:
+         return False
+     return classify_error(exc) != "other"
+diff --git a/deeptutor/services/llm/image_caption_cache.py b/deeptutor/services/llm/image_caption_cache.py
+--- a/deeptutor/services/llm/image_caption_cache.py
++++ b/deeptutor/services/llm/image_caption_cache.py
+@@ -10,5 +10,7 @@
+ 
+ import asyncio
++from base64 import b64decode
+ from collections.abc import Awaitable, Callable
++from contextlib import contextmanager
+ import hashlib
+ import json
+@@ -18,4 +20,5 @@
+ 
+ from deeptutor.services.file_io import atomic_write_json
++from deeptutor.services.material_access import Material, MaterialDenied, material_scope, require_access
+ from deeptutor.services.path_service import get_path_service
+ 
+@@ -42,4 +45,21 @@
+     "temperature",
+ )
++
++
++@contextmanager
++def _caption_scope(client, images):
++    """仅在需要实际提交时检查，每一张图都必须匹配其原始文件名和版本。"""
++    config = getattr(client, "config", None)
++    endpoint = getattr(config, "effective_url", None) or getattr(config, "base_url", None)
++    refs = []
++    for image in images:
++        try:
++            data = b64decode(image["base64"], validate=True)
++            refs.append(Material.bytes(image["filename"], data))
++        except (KeyError, ValueError, TypeError):
++            raise MaterialDenied() from None
++    with material_scope(refs, purpose="vision"):
++        require_access(endpoint, getattr(config, "model", None), "vision", require_source=True)
++        yield
+ 
+ 
+@@ -124,5 +144,6 @@
+         if cached is not None:
+             return cached
+-    caption = (await client.complete(**request) or "").strip()
++    with _caption_scope(client, [{"filename": image_filename, "base64": image_data}]):
++        caption = (await client.complete(**request) or "").strip()
+     if path is not None and caption:
+         await asyncio.to_thread(_write_caption, path, caption)
+@@ -187,5 +208,6 @@
+         if cached is not None:
+             return cached
+-    captions = await generate()
++    with _caption_scope(client, images):
++        captions = await generate()
+     if (
+         path is not None
+diff --git a/deeptutor/services/llm/image_description.py b/deeptutor/services/llm/image_description.py
+--- a/deeptutor/services/llm/image_description.py
++++ b/deeptutor/services/llm/image_description.py
+@@ -5,4 +5,5 @@
+ from deeptutor.services.config.model_catalog import get_model_catalog_service
+ from deeptutor.services.config.runtime_settings import load_document_parsing_settings
++from deeptutor.services.material_access import require_access
+ from deeptutor.services.model_selection.llm import LLMSelection, list_llm_options
+ from deeptutor.services.model_selection.runtime import resolve_llm_config_for_selection
+@@ -57,4 +58,8 @@
+         # The caption batcher passes this flag too; the validated verdict wins.
+         kwargs.pop("allow_image_fallback", None)
++        require_access(
++            self.config.effective_url or self.config.base_url,
++            self.config.model, "vision", require_source=True,
++        )
+         # Preserve the full resolved profile (including wire API and endpoint)
+         # rather than rebuilding an override from a subset of its fields.
+diff --git a/deeptutor/services/llm/multimodal.py b/deeptutor/services/llm/multimodal.py
+--- a/deeptutor/services/llm/multimodal.py
++++ b/deeptutor/services/llm/multimodal.py
+@@ -19,5 +19,5 @@
+ from urllib.parse import unquote, urlparse
+ 
+-from .capabilities import supports_vision, supports_vision_url
++from .capabilities import effective_capabilities, supports_vision, supports_vision_url
+ 
+ logger = logging.getLogger(__name__)
+@@ -129,4 +129,47 @@
+         return None
+     return _b64.b64encode(data).decode("ascii"), _guess_mime_type(name)
++
++
++class ImageInputError(ValueError):
++    error_code = "image_input_unsupported"
++    retryable = False
++
++
++def chat_supports_vision(declared: object, binding: str | None, model: str | None) -> bool:
++    """聊天按所选配置判断，不能继承其他同名配置的进程级覆盖。"""
++    if type(declared) is bool:
++        return declared
++    return effective_capabilities(binding, model)["vision"]
++
++
++def require_region_vision(config: Any) -> None:
++    """在申请原图处理权限或读取像素前拒绝无图片能力的模型。"""
++    if not chat_supports_vision(
++        getattr(config, "declared_vision", None), config.binding, config.model
++    ):
++        raise ImageInputError(
++            "当前模型未启用图片输入，框选图片未发送。请切换到支持识图的模型，"
++            "或取消选区后划选题干，在问题中补充图表条件。"
++        )
++
++
++def check_chat_attachments(
++    config: Any, attachments: list[Any], *, image_uploaded: bool = True
++) -> list[Any]:
++    """聊天在构建上下文和创建服务商客户端前，按本轮所选配置核对图片。"""
++    images = [item for item in attachments if item.type == "image"]
++    if not images:
++        return attachments
++    allowed = chat_supports_vision(
++        getattr(config, "declared_vision", None), config.binding, config.model
++    )
++    if allowed:
++        return attachments
++    if image_uploaded and any(not getattr(item, "historical", False) for item in images):
++        raise ImageInputError(
++            "当前模型未启用图片输入，图片未发送。请切换到支持识图的模型，或移除图片后重试。"
++        )
++    # 历史图片、阅读器附图等不能阻断纯文字消息，也不删除本地记录。
++    return [item for item in attachments if item.type != "image"]
+ 
+ 
+diff --git a/deeptutor/services/llm/openai_http_client.py b/deeptutor/services/llm/openai_http_client.py
+--- a/deeptutor/services/llm/openai_http_client.py
++++ b/deeptutor/services/llm/openai_http_client.py
+@@ -148,12 +148,22 @@
+     if sdk_max_retries is not None:
+         kwargs["max_retries"] = sdk_max_retries
++    from deeptutor.services.material_access import is_local_endpoint
++
++    use_proxy = not is_local_endpoint(base_url)
+     if disable_ssl_verify is None:
+-        http_client = build_openai_http_client()
++        http_client = build_openai_http_client(trust_env=use_proxy)
+     elif disable_ssl_verify:
+-        http_client = httpx.AsyncClient(verify=False)  # nosec B501
++        http_client = httpx.AsyncClient(verify=False, trust_env=use_proxy)  # nosec B501
+     else:
+         http_client = None
+-    if http_client is not None:
+-        kwargs["http_client"] = http_client
++    # Do not let an SDK 307/308 replay an approved body to a different destination.
++    if http_client is None:
++        http_client = httpx.AsyncClient(follow_redirects=False, trust_env=use_proxy)
++    from deeptutor.services.llm.connection_probe import active_probe
++
++    probe = active_probe.get()
++    if probe is not None:
++        probe.install(http_client)
++    kwargs["http_client"] = http_client
+     return kwargs
+ 
+diff --git a/deeptutor/services/llm/provider_core/base.py b/deeptutor/services/llm/provider_core/base.py
+--- a/deeptutor/services/llm/provider_core/base.py
++++ b/deeptutor/services/llm/provider_core/base.py
+@@ -69,4 +69,24 @@
+     max_tokens: int = 4096
+     reasoning_effort: str | None = None
++
++
++class _StreamDelivery:
++    """仅跟踪本次请求已交给下游的片段，防止中途出错后重复拼接。"""
++
++    started = False
++
++    def watch(
++        self, callback: Callable[..., Awaitable[None]] | None
++    ) -> Callable[..., Awaitable[None]] | None:
++        if callback is None:
++            return None
++
++        async def forward(*args: Any, **kwargs: Any) -> None:
++            # 回调可能在部分写入后报错。空帧没有可供下游使用的内容。
++            if any(args) or any(kwargs.values()):
++                self.started = True
++            await callback(*args, **kwargs)
++
++        return forward
+ 
+ 
+@@ -278,4 +298,7 @@
+             **kwargs,
+         )
++        # 非流式桥接收到的失败说明不得当作回答推送，否则会误判为已输出。
++        if response.finish_reason == "error":
++            return response
+         if on_reasoning_delta and response.reasoning_content:
+             await on_reasoning_delta(response.reasoning_content)
+@@ -357,7 +380,17 @@
+ 
+         raw_call = call
++        delivery = _StreamDelivery()
++        for key in ("on_content_delta", "on_reasoning_delta", "on_tool_args_delta"):
++            if kwargs.get(key) is not None:
++                kwargs[key] = delivery.watch(kwargs[key])
+ 
+         async def measured_call(**call_kwargs: Any) -> LLMResponse:
++            from deeptutor.services.material_access import check_model_request
++
+             call_kwargs["model"] = call_kwargs.get("model") or self.get_default_model()
++            endpoint = getattr(self, "_endpoint_base", None)
++            check_model_request(
++                endpoint() if callable(endpoint) else getattr(self, "api_base", None), call_kwargs
++            )
+             return await measure_provider_call(
+                 raw_call,
+@@ -396,5 +429,6 @@
+                 )
+ 
+-            if response.finish_reason != "error":
++            # 已有片段到达下游时，重新请求或去图重试都会造成内容重复。
++            if response.finish_reason != "error" or delivery.started:
+                 return response
+ 
+diff --git a/deeptutor/services/llm/provider_core/openai_compat_provider.py b/deeptutor/services/llm/provider_core/openai_compat_provider.py
+--- a/deeptutor/services/llm/provider_core/openai_compat_provider.py
++++ b/deeptutor/services/llm/provider_core/openai_compat_provider.py
+@@ -22,4 +22,5 @@
+ from openai import AsyncOpenAI
+ 
++from deeptutor.services.budget import BudgetError
+ from deeptutor.services.keypool import KeyPool
+ from deeptutor.services.llm.capabilities import (
+@@ -32,5 +33,11 @@
+ from deeptutor.services.llm.exceptions import LLMConfigError, LLMOperationPaused
+ from deeptutor.services.llm.openai_http_client import openai_sdk_client_kwargs
+-from deeptutor.services.llm.provider_core.base import LLMProvider, LLMResponse, ToolCallRequest
++from deeptutor.services.llm.provider_core.base import (
++    LLMProvider,
++    LLMResponse,
++    ToolCallRequest,
++    _StreamDelivery,
++)
++from deeptutor.services.llm.provider_core.budgeted_request import budgeted_create
+ from deeptutor.services.llm.provider_core.openai_responses import (
+     ToolArgsDeltaHook,
+@@ -367,5 +374,5 @@
+     async def _create_with_key_rotation(self, create, kwargs: dict[str, Any]) -> Any:
+         if not self._key_pool:
+-            return await create(**kwargs)
++            return await budgeted_create(create, kwargs, self._endpoint_base())
+         api_key = self._key_pool.next()
+         attempts = max(2, len(self._key_pool))
+@@ -376,5 +383,5 @@
+             request["extra_headers"] = headers
+             try:
+-                return await create(**request)
++                return await budgeted_create(create, request, self._endpoint_base())
+             except Exception as exc:
+                 if self._status_code(exc) != 429:
+@@ -1264,4 +1271,6 @@
+     @staticmethod
+     def _handle_error(e: Exception) -> LLMResponse:
++        if getattr(e, "retryable", None) is False:
++            raise e
+         body = (
+             getattr(e, "doc", None)
+@@ -1322,4 +1331,6 @@
+                     self._client.chat.completions.create, current_kwargs
+                 )
++            except BudgetError:
++                raise
+             except Exception as exc:
+                 if (
+@@ -1400,5 +1411,5 @@
+                     self._record_responses_success(model, reasoning_effort)
+                     return result
+-                except LLMOperationPaused:
++                except (LLMOperationPaused, BudgetError):
+                     raise
+                 except Exception as responses_error:
+@@ -1426,4 +1437,6 @@
+                 )
+             )
++        except BudgetError:
++            raise
+         except Exception as e:
+             retry_extra_kwargs = (
+@@ -1485,4 +1498,9 @@
+         request_kwargs.update({k: v for k, v in extra_kwargs.items() if v is not None})
+         idle_timeout_s = get_stream_idle_timeout_seconds()
++        # 兼容协议切换与工具参数降级也可能重发，由此处单独保护直接调用。
++        delivery = _StreamDelivery()
++        on_content_delta = delivery.watch(on_content_delta)
++        on_reasoning_delta = delivery.watch(on_reasoning_delta)
++        on_tool_args_delta = delivery.watch(on_tool_args_delta)
+         try:
+             if self._should_use_responses_api(model, reasoning_effort, tools):
+@@ -1625,7 +1643,9 @@
+                             ),
+                         )
+-                except LLMOperationPaused:
++                except (LLMOperationPaused, BudgetError):
+                     raise
+                 except Exception as responses_error:
++                    if delivery.started:
++                        raise
+                     if self._spec and self._spec.name == "github_copilot":
+                         raise
+@@ -1681,5 +1701,5 @@
+                                     )
+                 return self._parse_chunks(chunks)
+-        except LLMOperationPaused:
++        except (LLMOperationPaused, BudgetError):
+             raise
+         except asyncio.TimeoutError:
+@@ -1689,5 +1709,5 @@
+             )
+         except Exception as e:
+-            if self._note_forced_tool_choice_rejected(e, tool_choice, model):
++            if not delivery.started and self._note_forced_tool_choice_rejected(e, tool_choice, model):
+                 # Safe to replay: the refusal happens when the request is
+                 # created, so no part of a response has been streamed yet.
+diff --git a/deeptutor/services/llm/provider_factory.py b/deeptutor/services/llm/provider_factory.py
+--- a/deeptutor/services/llm/provider_factory.py
++++ b/deeptutor/services/llm/provider_factory.py
+@@ -76,4 +76,6 @@
+ ) -> LLMProvider:
+     """Construct one provider, importing only the selected backend SDK."""
++    from deeptutor.services.study_deepseek import check_provider
++    check_provider(llm_config)
+     provider_name = llm_config.provider_name or llm_config.binding
+     api_key = llm_config.get_api_key()
+diff --git a/deeptutor/services/llm/usage_estimation.py b/deeptutor/services/llm/usage_estimation.py
+--- a/deeptutor/services/llm/usage_estimation.py
++++ b/deeptutor/services/llm/usage_estimation.py
+@@ -8,4 +8,5 @@
+ from __future__ import annotations
+ 
++import json
+ from typing import Any
+ 
+@@ -20,4 +21,16 @@
+     No image is decoded, fetched, or retained by this estimator.
+     """
++    text, images = _separate_image_parts(messages or "")
++    return int(len(str(text)) / 3.5) + images * ESTIMATED_IMAGE_TOKENS
++
++
++def request_allowance(body: dict[str, Any]) -> tuple[int, int]:
++    """预留时对文本按 UTF-8 字节计，图像按每张 32768 估算，回执结算时再纠正。"""
++    text, images = _separate_image_parts(body)
++    size = len(json.dumps(text, ensure_ascii=False, default=str).encode("utf-8"))
++    return size + 32768 * images, images
++
++
++def _separate_image_parts(payload: Any) -> tuple[Any, int]:
+     images = 0
+ 
+@@ -42,4 +55,3 @@
+         return value
+ 
+-    text_chars = len(str(without_image_payloads(messages or "")))
+-    return int(text_chars / 3.5) + images * ESTIMATED_IMAGE_TOKENS
++    return without_image_payloads(payload), images
+diff --git a/deeptutor/services/model_selection/fallbacks.py b/deeptutor/services/model_selection/fallbacks.py
+--- a/deeptutor/services/model_selection/fallbacks.py
++++ b/deeptutor/services/model_selection/fallbacks.py
+@@ -11,4 +11,7 @@
+ from __future__ import annotations
+ 
++from collections.abc import Iterator
++from contextlib import contextmanager
++from contextvars import ContextVar
+ from typing import Any
+ 
+@@ -19,4 +22,16 @@
+ #: Mirrors the planned chain cap. Visibility never needs more than this.
+ MAX_FALLBACKS = 4
++
++_PINNED = ContextVar("deeptutor_pin_selected_model", default=False)
++
++
++@contextmanager
++def pin_selected_model() -> Iterator[None]:
++    """仅在当前图文请求中禁用自动切换，防止图片被转交其他服务商。"""
++    token = _PINNED.set(True)
++    try:
++        yield
++    finally:
++        _PINNED.reset(token)
+ 
+ 
+@@ -39,4 +54,6 @@
+     exception.
+     """
++    if _PINNED.get():
++        return []
+     if catalog is None:
+         try:
+diff --git a/deeptutor/services/model_selection/llm.py b/deeptutor/services/model_selection/llm.py
+--- a/deeptutor/services/model_selection/llm.py
++++ b/deeptutor/services/model_selection/llm.py
+@@ -92,4 +92,25 @@
+         return None
+     return [str(level).strip().lower() for level in value if str(level).strip()]
++
++
++def chat_vision_option(profile: dict[str, Any], model: dict[str, Any]) -> dict[str, bool]:
++    """只暴露当前聊天配置的判断值。无法确定服务商时交由执行器核验。"""
++    from deeptutor.services.config.provider_runtime import _as_api_key, _choose_resolved_provider
++    from deeptutor.services.llm.multimodal import chat_supports_vision
++    from deeptutor.services.provider_registry import canonical_provider_name
++
++    declared = (model.get("capabilities") or {}).get("vision")
++    if type(declared) is bool:
++        return {"chat_supports_vision": declared}
++    hint = canonical_provider_name(str(profile.get("binding") or "").strip())
++    name = str(model.get("model") or "").strip()
++    if not name or not hint or not find_by_name(hint):
++        return {}
++    # 已有明确服务商时，执行器只会因兼容网关改用其他绑定，无需读取其他配置。
++    spec = _choose_resolved_provider(
++        hint=hint, model=name, api_key=_as_api_key(profile.get("api_key")),
++        api_base=str(profile.get("base_url") or "").strip() or None, provider_pool={},
++    )
++    return {"chat_supports_vision": chat_supports_vision(declared, spec.name, name)}
+ 
+ 
+@@ -168,4 +189,5 @@
+                 declared.get("vision"), model_provider, model_value
+             )
++            option.update(chat_vision_option(effective, model))
+             option["reasoning_control"] = resolve_reasoning_control(
+                 model_provider,
+diff --git a/deeptutor/services/model_selection/runtime.py b/deeptutor/services/model_selection/runtime.py
+--- a/deeptutor/services/model_selection/runtime.py
++++ b/deeptutor/services/model_selection/runtime.py
+@@ -27,4 +27,5 @@
+         reasoning_effort=resolved.reasoning_effort,
+         context_window=resolved.context_window,
++        declared_vision=getattr(resolved, "capabilities", {}).get("vision"),
+     )
+ 
+diff --git a/deeptutor/services/office_preview.py b/deeptutor/services/office_preview.py
+--- a/deeptutor/services/office_preview.py
++++ b/deeptutor/services/office_preview.py
+@@ -28,4 +28,7 @@
+ MAX_PREVIEW_PDF_BYTES = 60 * 1024 * 1024
+ CONVERSION_TIMEOUT_SECONDS = 45
++# 包含大量旧公式对象的 Word 合集在首次启动时需要更长的排版时间。
++WORD_TIMEOUT_SECONDS = 120
++_WORD_SUFFIXES = frozenset({".doc", ".docx", ".docm"})
+ CACHE_TTL_SECONDS = 24 * 60 * 60
+ MAX_CACHE_FILES = 200
+@@ -47,4 +50,33 @@
+ _conversion_slots = asyncio.Semaphore(2)
+ 
++# 便携版位于项目工具目录，不从用户上传区或文档目录查找程序。
++_LOCAL_OFFICE = Path(__file__).resolve().parents[3] / ".tools" / "LibreOffice" / "program" / "soffice.com"
++
++
++def _office_binary() -> str | None:
++    installed = shutil.which("soffice")
++    if installed or os.name != "nt":
++        return installed
++    return shutil.which(str(_LOCAL_OFFICE))
++
++
++def _prepare_profile(profile: Path) -> None:
++    # 每次转换使用独立配置，不激活旧公式的 OLE 对象，也不更新外部链接。
++    user = profile / "user"
++    user.mkdir(parents=True)
++    settings = """<?xml version="1.0" encoding="UTF-8"?>
++<oor:items xmlns:oor="http://openoffice.org/2001/registry">
++<item oor:path="/org.openoffice.Office.Common/Security/Scripting">
++<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop>
++<prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop>
++<prop oor:name="DisableActiveContent" oor:op="fuse"><value>true</value></prop>
++</item>
++<item oor:path="/org.openoffice.Office.Writer/Content/Update">
++<prop oor:name="Link" oor:op="fuse"><value>2</value></prop>
++</item>
++</oor:items>
++"""
++    (user / "registrymodifications.xcu").write_text(settings, encoding="utf-8")
++
+ 
+ class OfficePreviewError(Exception):
+@@ -80,5 +112,5 @@
+     if not data or len(data) > MAX_OFFICE_BYTES:
+         raise OfficePreviewInvalid("Office file is empty or too large to preview")
+-    soffice = shutil.which("soffice")
++    soffice = _office_binary()
+     if not soffice:
+         raise OfficePreviewUnavailable("LibreOffice is not installed on the server")
+@@ -95,4 +127,6 @@
+         mapping = json.dumps(substitutions, sort_keys=True).encode()
+         cache_prefix = b"office-preview-v3\0" + suffix.encode() + b"\0" + mapping + b"\0"
++    if suffix in _WORD_SUFFIXES:
++        cache_prefix = b"office-word-passive-v1\0" + cache_prefix
+     digest = hashlib.sha256(cache_prefix)
+     digest.update(data)
+@@ -130,4 +164,6 @@
+         profile = work / "profile"
+         profile.mkdir()
++        if suffix in _WORD_SUFFIXES:
++            _prepare_profile(profile)
+         environment = pptx_render_environment(work) if substitutions is not None else None
+         try:
+@@ -137,4 +173,6 @@
+                     f"-env:UserInstallation={profile.as_uri()}",
+                     "--headless",
++                    "--norestore",
++                    "--nologo",
+                     "--convert-to",
+                     "pdf",
+@@ -149,9 +187,11 @@
+                 stderr=subprocess.PIPE,
+                 start_new_session=os.name == "posix",
++                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+             )
+         except OSError as exc:
+             raise OfficePreviewConversionFailed("Could not start LibreOffice") from exc
+         try:
+-            process.communicate(timeout=CONVERSION_TIMEOUT_SECONDS)
++            timeout = WORD_TIMEOUT_SECONDS if suffix in _WORD_SUFFIXES else CONVERSION_TIMEOUT_SECONDS
++            process.communicate(timeout=timeout)
+         except subprocess.TimeoutExpired as exc:
+             # `soffice` may launch soffice.bin; kill the whole process group,
+diff --git a/deeptutor/services/parsing/engines/docling/remote.py b/deeptutor/services/parsing/engines/docling/remote.py
+--- a/deeptutor/services/parsing/engines/docling/remote.py
++++ b/deeptutor/services/parsing/engines/docling/remote.py
+@@ -21,4 +21,5 @@
+ 
+ from ...types import ParserError
++from ..material_guard import require_access, verified_file
+ from .config import DoclingConfig
+ 
+@@ -132,10 +133,11 @@
+         "do_picture_description": "true" if config.do_picture_description else "false",
+     }
+-    with source_path.open("rb") as source:
++    with verified_file(source_path, base_url, "docling") as snapshot, snapshot.open("rb") as source:
+         files = {"files": (source_path.name, source, "application/octet-stream")}
+         with httpx.Client(
+-            base_url=base_url, headers=headers, timeout=_SUBMIT_TIMEOUT_SECONDS
++            base_url=base_url, headers=headers, timeout=_SUBMIT_TIMEOUT_SECONDS, trust_env=False
+         ) as client:
+             try:
++                require_access(base_url, "docling", "parse", require_source=True)
+                 response = client.post(_CONVERT_ENDPOINT, files=files, data=data)
+             except httpx.HTTPError as exc:
+diff --git a/deeptutor/services/parsing/engines/mineru/cloud.py b/deeptutor/services/parsing/engines/mineru/cloud.py
+--- a/deeptutor/services/parsing/engines/mineru/cloud.py
++++ b/deeptutor/services/parsing/engines/mineru/cloud.py
+@@ -35,5 +35,7 @@
+ 
+ from deeptutor.services.keypool import KeyPool
+-
++from deeptutor.services.material_access import MaterialDenied, require_access
++
++from ..material_guard import verified_file
+ from .checkpoints import SliceCheckpoint, job_directory
+ from .config import MinerUConfig, MinerUError
+@@ -97,5 +99,14 @@
+             logger.debug("on_progress callback failed", exc_info=True)
+ 
+-    with httpx.Client(base_url=base_url, headers={"Accept": "application/json"}) as client:
++    model = f"mineru/{config.model_version}"
++
++    def recheck(_request):
++        # 文件名和拆分信息同样需要授权，包括密钥轮换后重新提交的请求。
++        require_access(base_url, model, "parse", require_source=True)
++
++    with verified_file(source_path, base_url, model) as source_path, httpx.Client(
++        base_url=base_url, headers={"Accept": "application/json"}, trust_env=False,
++        event_hooks={"request": [recheck]},
++    ) as client:
+         if source_path.suffix.lower() in MINERU_PDF_FORMATS:
+             page_count = _pdf_page_count(source_path)
+@@ -154,5 +165,5 @@
+     size_mb = part_path.stat().st_size / (1024 * 1024)
+     report(f"MinerU cloud: uploading {part_path.name} ({size_mb:.1f} MB)")
+-    _upload_file(part_path, upload_url)
++    _upload_file(part_path, upload_url, config)
+     zip_url = _poll_for_zip(
+         client,
+@@ -408,4 +419,5 @@
+         body["language"] = config.api_language
+ 
++    require_access(config.api_base_url, f"mineru/{config.model_version}", "parse", require_source=True)
+     payload = _post_json(client, "/api/v4/file-urls/batch", body, key_pool)
+     data = payload.get("data") or {}
+@@ -417,5 +429,5 @@
+ 
+ 
+-def _upload_file(source_path: Path, upload_url: str) -> None:
++def _upload_file(source_path: Path, upload_url: str, config: MinerUConfig) -> None:
+     """PUT the input bytes to the signed URL.
+ 
+@@ -424,10 +436,24 @@
+     the OSS signature).
+     """
++    # 签名地址来自远端，不自动把同一授权转授给对象存储或其他服务商。
++    base = httpx.URL(config.api_base_url)
++    destination = httpx.URL(upload_url)
++    if (
++        destination.userinfo or destination.fragment
++        or (base.scheme, base.host, base.port) != (
++            destination.scheme, destination.host, destination.port
++        )
++        or not destination.path.startswith(base.path.rstrip("/") + "/")
++    ):
++        raise MaterialDenied()
+     data = source_path.read_bytes()
++    require_access(config.api_base_url, f"mineru/{config.model_version}", "parse", require_source=True)
+     try:
+-        response = httpx.put(upload_url, content=data, timeout=_UPLOAD_TIMEOUT_SECONDS)
++        response = httpx.put(
++            destination, content=data, timeout=_UPLOAD_TIMEOUT_SECONDS, trust_env=False
++        )
+         response.raise_for_status()
+-    except httpx.HTTPError as exc:
+-        raise MinerUError(f"Failed to upload file to MinerU: {exc}") from exc
++    except httpx.HTTPError:
++        raise MinerUError("上传文档失败，请检查解析服务状态。") from None
+ 
+ 
+diff --git a/deeptutor/services/parsing/engines/paddle/cloud.py b/deeptutor/services/parsing/engines/paddle/cloud.py
+--- a/deeptutor/services/parsing/engines/paddle/cloud.py
++++ b/deeptutor/services/parsing/engines/paddle/cloud.py
+@@ -34,4 +34,5 @@
+ import httpx
+ 
++from ..material_guard import require_access, verified_file
+ from .config import PaddleConfig, PaddleError
+ 
+@@ -126,8 +127,12 @@
+         "optionalPayload": optional_payload,
+     }
++    endpoint = jobs_url.removesuffix(JOBS_PATH)
++    model = f"paddle/{config.model}"
+     try:
+-        with open(source_path, "rb") as handle:
++        with verified_file(source_path, endpoint, model) as snapshot, snapshot.open("rb") as handle:
++            require_access(endpoint, model, "parse", require_source=True)
+             response = httpx.post(
+                 jobs_url,
++                trust_env=False,
+                 headers=headers,
+                 data=data,
+diff --git a/deeptutor/services/parsing/engines/tika/remote.py b/deeptutor/services/parsing/engines/tika/remote.py
+--- a/deeptutor/services/parsing/engines/tika/remote.py
++++ b/deeptutor/services/parsing/engines/tika/remote.py
+@@ -20,4 +20,5 @@
+ 
+ from ...types import ParserError
++from ..material_guard import require_access, verified_file
+ from .config import TikaConfig
+ from .formats import MIN_TIKA_VERSION, tika_version_is_current
+@@ -99,7 +100,8 @@
+         "Content-Disposition": f"attachment; filename*=UTF-8''{quote(source_path.name, safe='')}",
+     }
+-    with source_path.open("rb") as source:
+-        with httpx.Client(base_url=base_url, timeout=_SUBMIT_TIMEOUT_SECONDS) as client:
++    with verified_file(source_path, base_url, "tika") as snapshot, snapshot.open("rb") as source:
++        with httpx.Client(base_url=base_url, timeout=_SUBMIT_TIMEOUT_SECONDS, trust_env=False) as client:
+             try:
++                require_access(base_url, "tika", "parse", require_source=True)
+                 response = client.put(_CONVERT_ENDPOINT, content=source, headers=headers)
+             except httpx.HTTPError as exc:
+diff --git a/deeptutor/services/practice/analytics.py b/deeptutor/services/practice/analytics.py
+--- a/deeptutor/services/practice/analytics.py
++++ b/deeptutor/services/practice/analytics.py
+@@ -43,5 +43,6 @@
+                 COALESCE(NULLIF(n.source, ''), 'deep_question') AS source, COUNT(*) AS count
+                 FROM notebook_entries n LEFT JOIN sessions s ON s.id=n.session_id {join}
+-                WHERE (n.session_id IS NULL OR s.deleted_at IS NULL) {extra} AND {timestamp}>=? AND {timestamp}<=?
++                WHERE (n.session_id IS NULL OR s.deleted_at IS NULL) AND COALESCE(n.result, '') != 'voided'
++                  {extra} AND {timestamp}>=? AND {timestamp}<=?
+                 GROUP BY day, source""",  # nosec B608 - identifiers and scope are internal literals
+             [start, now],
+diff --git a/deeptutor/services/practice/storage.py b/deeptutor/services/practice/storage.py
+--- a/deeptutor/services/practice/storage.py
++++ b/deeptutor/services/practice/storage.py
+@@ -59,7 +59,8 @@
+             result_json TEXT
+         );
+-        CREATE TRIGGER IF NOT EXISTS practice_capture_insert
++        DROP TRIGGER IF EXISTS practice_capture_insert;
++        CREATE TRIGGER practice_capture_insert
+         AFTER INSERT ON notebook_entries
+-        WHEN NEW.is_correct = 0 AND COALESCE(NEW.result, '') != 'ungraded'
++        WHEN NEW.is_correct = 0 AND COALESCE(NEW.result, '') NOT IN ('ungraded', 'voided')
+         BEGIN
+             INSERT INTO practice_review_state(entry_id, first_wrong_at, due_at)
+@@ -85,8 +86,16 @@
+             WHERE entry_id = NEW.id AND is_mistake = 1 AND review_count = 0;
+         END;
++        -- 作废只撤出当前错题集。保留复习事件、累计次数和旧题首次出错日期。
++        CREATE TRIGGER IF NOT EXISTS practice_exclude_voided
++        AFTER UPDATE OF result ON notebook_entries
++        WHEN NEW.result='voided' AND OLD.result IS NOT NEW.result
++        BEGIN
++            UPDATE practice_review_state SET is_mistake=0, version=version+1
++            WHERE entry_id=NEW.id;
++        END;
+         DROP TRIGGER IF EXISTS practice_capture_update;
+         CREATE TRIGGER practice_capture_update
+         AFTER UPDATE OF is_correct, result ON notebook_entries
+-        WHEN NEW.is_correct = 0 AND COALESCE(NEW.result, '') != 'ungraded'
++        WHEN NEW.is_correct = 0 AND COALESCE(NEW.result, '') NOT IN ('ungraded', 'voided')
+         BEGIN
+             INSERT INTO practice_review_state(entry_id, first_wrong_at, due_at)
+@@ -98,13 +107,21 @@
+                 due_at = NEW.updated_at + 86400, interval_days = 1, streak = 0,
+                 version = version + 1
+-            WHERE entry_id = NEW.id AND (OLD.is_correct = 1 OR OLD.result = 'ungraded');
++            WHERE entry_id = NEW.id AND (OLD.is_correct = 1 OR OLD.result IN ('ungraded', 'voided'));
+         END;
+     """)
+-    if not existing:
++    if existing:
++        # 旧库可能已将作废题计为错题。仅在误标时修正，重复启动不增加版本。
++        conn.execute("""
++            UPDATE practice_review_state SET is_mistake=0, version=version+1
++            WHERE is_mistake=1 AND entry_id IN (
++                SELECT id FROM notebook_entries WHERE result='voided'
++            )
++        """)
++    else:
+         # Additive migration: original IDs, answers, timestamps and categories stay intact.
+         conn.execute("""
+             INSERT OR IGNORE INTO practice_review_state(entry_id, first_wrong_at, due_at)
+             SELECT id, created_at, created_at + 86400 FROM notebook_entries
+-            WHERE is_correct = 0 AND COALESCE(result, '') != 'ungraded'
++            WHERE is_correct = 0 AND COALESCE(result, '') NOT IN ('ungraded', 'voided')
+         """)
+ 
+@@ -137,5 +154,7 @@
+                     MIN({_DUE_AT_SQL}) AS next_due_at
+                 FROM notebook_entries n LEFT JOIN sessions s ON s.id = n.session_id
+-                LEFT JOIN practice_review_state r ON r.entry_id = n.id WHERE (n.session_id IS NULL OR s.deleted_at IS NULL)
++                LEFT JOIN practice_review_state r ON r.entry_id = n.id
++                WHERE (n.session_id IS NULL OR s.deleted_at IS NULL)
++                  AND COALESCE(n.result, '') != 'voided'
+             """,  # nosec B608 - fixed scope SQL; values bound
+                 [now, start],
+@@ -146,4 +165,5 @@
+                 JOIN notebook_entries n ON n.id = e.entry_id LEFT JOIN sessions s ON s.id = n.session_id
+                 WHERE e.reviewed_at >= ? AND e.reviewed_at < ? AND (n.session_id IS NULL OR s.deleted_at IS NULL)
++                  AND COALESCE(n.result, '') != 'voided'
+             """,  # nosec B608 - fixed scope SQL; values bound
+                 [start, end],
+@@ -181,5 +201,5 @@
+                 SELECT n.id FROM notebook_entries n LEFT JOIN sessions s ON s.id=n.session_id
+                 LEFT JOIN practice_review_state r ON r.entry_id=n.id
+-                WHERE {_DUE_AT_SQL} <= ? AND {scope}
++                WHERE {_DUE_AT_SQL} <= ? AND {scope} AND COALESCE(n.result, '') != 'voided'
+                 ORDER BY {_DUE_AT_SQL}, n.id LIMIT ?
+             """,  # nosec B608 - fixed scope SQL; values bound
+@@ -211,5 +231,6 @@
+                 conn.execute(
+                     """SELECT 1 FROM notebook_entries n LEFT JOIN sessions s ON s.id=n.session_id
+-                WHERE n.id=? AND (n.session_id IS NULL OR s.deleted_at IS NULL)""",
++                WHERE n.id=? AND (n.session_id IS NULL OR s.deleted_at IS NULL)
++                  AND COALESCE(n.result, '') != 'voided'""",
+                     (entry_id,),
+                 ).fetchone()
+@@ -247,9 +268,10 @@
+             entry = conn.execute(
+                 """SELECT n.* FROM notebook_entries n LEFT JOIN sessions s ON s.id=n.session_id
+-                WHERE n.id=? AND (n.session_id IS NULL OR s.deleted_at IS NULL)""",
++                WHERE n.id=? AND (n.session_id IS NULL OR s.deleted_at IS NULL)
++                  AND COALESCE(n.result, '') != 'voided'""",
+                 (entry_id,),
+             ).fetchone()
+             if not entry:
+-                raise LookupError("Question not found")
++                raise LookupError("未找到可复习的题目。")
+             row = conn.execute(
+                 "SELECT * FROM practice_review_state WHERE entry_id=?", (entry_id,)
+@@ -384,11 +406,12 @@
+                 created += cursor.rowcount
+                 skipped += 1 - cursor.rowcount
+-                entry_id = conn.execute(
+-                    """SELECT id FROM notebook_entries
++                saved = conn.execute(
++                    """SELECT id, result FROM notebook_entries
+                     WHERE origin_type='external_import' AND origin_ref=?
+                       AND question_id=? AND turn_id=''""",
+                     (origin_ref, question["question_id"]),
+-                ).fetchone()[0]
+-                if staged["target"] == "mistakes":
++                ).fetchone()
++                entry_id = saved["id"]
++                if staged["target"] == "mistakes" and saved["result"] != "voided":
+                     conn.execute(
+                         "INSERT OR IGNORE INTO practice_review_state(entry_id, first_wrong_at, due_at) VALUES(?, ?, ?)",
+diff --git a/deeptutor/services/suggestions.py b/deeptutor/services/suggestions.py
+--- a/deeptutor/services/suggestions.py
++++ b/deeptutor/services/suggestions.py
+@@ -18,23 +18,6 @@
+ it is invention, and invention is worse than silence here.
+ 
+-Never on the request path
+--------------------------
+-An LLM call is far too slow to sit between a click and a rendered page. So
+-reads are stale-while-revalidate: :func:`get_suggestions` returns whatever is
+-cached immediately — even if stale, even if empty — and schedules the work
+-behind the response. The next visit gets the new set.
+-
+-Reading the cache is the *only* thing that happens synchronously: one small
+-JSON file. Deciding whether the material changed means walking seven surfaces,
+-which is cheap but not free, so that decision lives in the background task
+-too, throttled to at most once a minute per user.
+-
+-When it regenerates
+--------------------
+-The background pass regenerates when the material changed (a fingerprint over
+-the labels) or when the set is older than :data:`_TTL_SECONDS` — the first is
+-when the *content* should change, the second is so the same line does not
+-greet someone all week. A manual refresh bypasses both and generates
+-synchronously, because there a human is deliberately waiting.
++首页只读当前工作区和语言的缓存，不扫描学习记录或发起模型请求。
++只有学习者主动刷新时才收集材料并生成建议。
+ 
+ One at a time
+@@ -49,5 +32,5 @@
+ would teach people to stop reading it. But empty is only *cached* when it is
+ the right answer: an empty result produced despite having material is a
+-failure, and writing it would pin that failure in place for a whole TTL.
++failure. A failed call leaves any previous suggestion available.
+ """
+ 
+@@ -73,11 +56,4 @@
+ # Enough to walk a few subjects before one may come round again.
+ _SHOWN_LIMIT = 8
+-# Long enough that the same line is not re-generated all afternoon,
+-# short enough to feel responsive to a day's work.
+-_TTL_SECONDS = 6 * 3600
+-# Floor between two background material checks for one user. Page loads can
+-# come in bursts (navigation, refresh, a second tab); the material cannot
+-# meaningfully change that fast.
+-_PROBE_INTERVAL_SECONDS = 60.0
+ _LLM_TIMEOUT = 25.0
+ _REFRESH_TIMEOUT = 35.0
+@@ -124,10 +100,6 @@
+ _MAX_PROMPT_CHARS = {"zh": 160, "en": 400}
+ 
+-# One in-flight regeneration per scope; a burst of page loads must not fan out
+-# into a burst of LLM calls.
++# 同一工作区并发的手动操作共用一次生成。
+ _inflight: dict[str, asyncio.Task[Any]] = {}
+-# Last time a scope's material was checked, for the throttle above. In-process
+-# only: losing it on restart costs one extra walk.
+-_last_probe: dict[str, float] = {}
+ _failures: dict[str, str] = {}
+ 
+@@ -179,5 +151,4 @@
+ 
+     directory = get_path_service().get_workspace_dir() / "suggestions"
+-    directory.mkdir(parents=True, exist_ok=True)
+     return directory / "starters.json"
+ 
+@@ -187,6 +158,6 @@
+ 
+     The cache path already resolves per user through the multi-user path
+-    service, so it doubles as the scope key for the in-flight and throttle
+-    maps — no separate notion of identity to keep in sync with the one that
++    service, so it doubles as the scope key for the in-flight
++    tasks — no separate notion of identity to keep in sync with the one that
+     decides where the file lands.
+     """
+@@ -223,5 +194,7 @@
+ def _save(value: SuggestionSet) -> None:
+     try:
+-        atomic_write_json(_cache_path(), value.to_dict())
++        path = _cache_path()
++        path.parent.mkdir(parents=True, exist_ok=True)
++        atomic_write_json(path, value.to_dict())
+     except Exception:
+         logger.debug("suggestions cache unwritable", exc_info=True)
+@@ -632,25 +605,8 @@
+ 
+ 
+-def _is_fresh(cached: SuggestionSet | None, language: str, *, now: float) -> bool:
+-    return (
+-        cached is not None
+-        and cached.language == language
+-        and now - cached.generated_at <= _TTL_SECONDS
+-    )
+-
+-
+ async def _generate_and_cache(
+     language: str, material: _Material, avoid: tuple[str, ...] = ()
+ ) -> SuggestionSet:
+-    """Generate from *material* and cache the result — unless it is a failure.
+-
+-    An empty result is only written when it is the *right* answer: there was no
+-    material to work from, and saying so costs nothing to repeat. An empty
+-    result produced *despite* having material means the call failed or the
+-    model ignored the brief, and writing that would pin the failure in place
+-    for a full TTL — the fingerprint would keep matching, so the background
+-    pass would see nothing due and never retry. Those are dropped instead, and
+-    the next visit tries again.
+-    """
++    """只在手动生成成功或学习材料为空时更新缓存。"""
+     value = await _generate(language, material, avoid)
+     if value.status == "error":
+@@ -664,5 +620,5 @@
+ 
+ async def refresh_suggestions() -> SuggestionSet:
+-    """One bounded generation per store, shared with automatic refreshes."""
++    """同一工作区的手动刷新共用一个限时任务。"""
+     key = _scope_key()
+     pending = _inflight.get(key)
+@@ -685,5 +641,4 @@
+     task = asyncio.create_task(_bounded_generation(generate))
+     _inflight[key] = task
+-    _last_probe[key] = time.monotonic()
+     try:
+         return await asyncio.shield(task)
+@@ -708,82 +663,16 @@
+ 
+ 
+-async def _regenerate_if_due() -> SuggestionSet:
+-    """The background pass: work out whether anything is due, then do it.
+-
+-    Reading memory to fingerprint the material happens here rather than on the
+-    request path — the answer only decides whether to spend an LLM call, and
+-    acting on it one page load later is exactly what stale-while-revalidate
+-    means.
+-    """
++async def get_suggestions() -> dict[str, Any]:
++    """仅读取当前工作区和语言的缓存及手动任务状态。"""
+     language = _output_language()
+-    material = await asyncio.to_thread(_collect_material, _trace_count())
+-    fingerprint = _fingerprint(material, language)
++    key = _scope_key()
+     cached = _load()
+-    if _is_fresh(cached, language, now=time.time()) and cached.fingerprint == fingerprint:
+-        return cached
+-    avoid = cached.recent_labels() if cached and cached.language == language else ()
+-    return await _generate_and_cache(language, material, avoid)
+-
+-
+-def _schedule_probe(*, force: bool = False) -> None:
+-    """Check (and maybe regenerate) in the background, throttled and deduped.
+-
+-    ``force`` skips the interval, not the in-flight guard. The throttle exists
+-    because page loads arrive in bursts and the material rarely changes between
+-    them — but when the caller already *knows* the cached set is unusable (the
+-    output language was just changed), waiting out the interval means up to a
+-    minute of empty screen with nothing working to fill it.
+-    """
+-    try:
+-        loop = asyncio.get_running_loop()
+-    except RuntimeError:
+-        return
+-    key = _scope_key()
+-    now = time.monotonic()
+     pending = _inflight.get(key)
+-    if pending is not None and not pending.done():
+-        return
+-    if not force and now - _last_probe.get(key, 0.0) < _PROBE_INTERVAL_SECONDS:
+-        return
+-    _last_probe[key] = now
+-
+-    async def _go() -> SuggestionSet | None:
+-        try:
+-            return await _bounded_generation(_regenerate_if_due)
+-        except Exception:
+-            logger.debug("background suggestion refresh failed", exc_info=True)
+-        finally:
+-            if _inflight.get(key) is task:
+-                _inflight.pop(key, None)
+-
+-    task = loop.create_task(_go())
+-    _inflight[key] = task
+-
+-
+-async def get_suggestions() -> dict[str, Any]:
+-    """The lines to show now, plus whether a fresher set is being made.
+-
+-    Returns immediately, reading one small JSON file. An empty list is a real
+-    answer — a learner with nothing in memory has nothing to suggest from — and
+-    ``stale`` tells the caller whether it is worth looking again shortly.
+-
+-    Takes no language: the output language is the learner's own model-output
+-    setting, read here. A caller-supplied language would let the UI's own
+-    locale — which can resolve before the user's settings load — decide what a
+-    model writes, and with one cache per user the two would overwrite each
+-    other on every visit.
+-    """
+-    language = _output_language()
+-    cached = _load()
+-    fresh = _is_fresh(cached, language, now=time.time())
+-    # A cache in another language is not stale, it is unusable: the learner
+-    # just changed the setting and is looking at an empty slot right now.
+-    _schedule_probe(force=cached is not None and cached.language != language)
+-
+-    if cached is not None and cached.language == language:
++    working = pending is not None and not pending.done()
++    if cached and cached.language == language and cached.suggestions:
+         return {
+             **cached.to_dict(),
+-            "stale": not fresh,
+-            "refresh_failed": _failures.get(_scope_key()) == language,
++            "stale": working,
++            "refresh_failed": _failures.get(key) == language,
+         }
+     return {
+@@ -792,6 +681,6 @@
+         "generated_at": 0.0,
+         "fingerprint": "",
+-        "stale": bool(_inflight.get(_scope_key())),
+-        "status": ("working" if _inflight.get(_scope_key()) else "error"),
++        "stale": working,
++        "status": "working" if working else "idle",
+     }
+ 
+diff --git a/deeptutor/services/workspace/catalog.py b/deeptutor/services/workspace/catalog.py
+--- a/deeptutor/services/workspace/catalog.py
++++ b/deeptutor/services/workspace/catalog.py
+@@ -116,4 +116,17 @@
+             raise WorkspaceError("The workspace registry could not be read.") from exc
+         return [row for row in rows if row.get("owner_id") == _owner_id()]
++
++    @staticmethod
++    def _check_study_name(conn, row):
++        if not row.get("study_group"):
++            return
++        for (raw,) in conn.execute(
++            "SELECT payload FROM workspaces WHERE id<>? AND json_extract(payload,'$.owner_id')=? "
++            "AND json_extract(payload,'$.study_group')=?",
++            (row["workspace_id"], row["owner_id"], row["study_group"]),
++        ):
++            other = json.loads(raw)
++            if row["display_name"].casefold() in {other[k].casefold() for k in ("display_name", "study_origin")}:
++                raise WorkspaceError("同组已存在此专栏，请检查已有或已归档的专栏。")
+ 
+     def _save_registration(self, row: dict[str, Any]) -> dict[str, Any]:
+@@ -132,4 +145,5 @@
+                     raise WorkspaceError("Workspace identity belongs to another user.")
+                 return saved
++            self._check_study_name(conn, row)
+             conn.execute(
+                 "INSERT INTO workspaces VALUES (?, ?)",
+@@ -296,4 +310,5 @@
+                     "error": status.get("error", ""),
+                     "instructions": row.get("instructions") or "",
++                    **({k: row[k] for k in ("study_group", "study_order", "study_origin") if k in row}),
+                     "resources": row.get("resources")
+                     or {"skills": None, "mcp": None, "knowledge_bases": None},
+@@ -307,4 +322,5 @@
+         path: str | None = None,
+         *,
++        study_group: str | None = None,
+         resources: dict | None = None,
+         instructions: str | None = None,
+@@ -312,4 +328,7 @@
+         self.assert_available()
+         name = name.strip()
++        if study_group is not None and (path is not None or study_group not in
++                                        {"408", "math", "english", "politics", "other"}):
++            raise WorkspaceError("科目专栏只允许使用默认管理目录。")
+         if not name or len(name) > 100:
+             raise WorkspaceError("A workspace name must contain 1 to 100 characters.")
+@@ -352,4 +371,5 @@
+                 "resources": resources or {},
+                 "instructions": instructions or "",
++                **({"study_group": study_group, "study_origin": name} if study_group else {}),
+             }
+         )
+@@ -366,4 +386,5 @@
+         name: str | None = None,
+         archived: bool | None = None,
++        study_order: int | None = None,
+         resources: dict | None = None,
+         instructions: str | None = None,
+@@ -399,6 +420,11 @@
+             if instructions is not None:
+                 row["instructions"] = instructions
++            if study_order is not None:
++                if not row.get("study_group") or not 0 <= study_order <= 9999:
++                    raise WorkspaceError("仅科目专栏可以设置排序。")
++                row["study_order"] = study_order
+             if name is not None:
+                 row["display_name"] = name.strip()
++                self._check_study_name(conn, row)
+             if archived is not None:
+                 row["archived"] = archived
+diff --git a/deeptutor/services/workspace/data_migration.py b/deeptutor/services/workspace/data_migration.py
+--- a/deeptutor/services/workspace/data_migration.py
++++ b/deeptutor/services/workspace/data_migration.py
+@@ -137,5 +137,5 @@
+         if not database:
+             return False
+-        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as conn, conn:
++        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as conn, conn:
+             for (name,) in conn.execute(
+                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+@@ -164,5 +164,5 @@
+         if database:
+             with (
+-                closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as original,
++                closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as original,
+                 closing(sqlite3.connect(destination)) as copy,
+                 copy,
+@@ -186,5 +186,5 @@
+     if not db.exists():
+         return []
+-    with closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn, conn:
++    with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as conn, conn:
+         conn.row_factory = sqlite3.Row
+         return [dict(row) for row in conn.execute("SELECT id,title,preferences_json FROM sessions")]
+@@ -515,5 +515,16 @@
+     with data_activity(exclusive=True), workspace_context(source_id):
+         assert_no_pending_recovery(reject_unreadable=True)
+-        plan = preview(source_id, "", features)
++        # 题库明细只能主动导出，不能作为目录迁移，也不隐式选中会话。
++        bank = "question_bank" in features
++        ordinary = [name for name in features if name != "question_bank"]
++        if bank and not ordinary:
++            plan = {
++                "source_workspace_id": source_id, "target_workspace_id": "",
++                "requested_features": [], "features": [], "dependencies": [],
++                "sessions": 0, "session_ids": [], "files": 0, "bytes": 0,
++                "blockers": [], "warnings": [], "rows": [], "artifact_files": {},
++            }
++        else:
++            plan = preview(source_id, "", ordinary)
+         paths = get_path_service()
+         manifests = {}
+@@ -525,4 +536,15 @@
+                 included=set(included) if included is not None else None,
+             )
++        if bank:
++            from deeptutor.services.workspace.question_bank_export import export_records
++
++            output = root / "snapshot" / "question_bank" / "records.json"
++            counts = export_records(paths.get_chat_history_db(), output)
++            manifests["question_bank"] = {output.name: _hash(output)}
++            plan["requested_features"].append("question_bank")
++            plan["features"].append("question_bank")
++            plan["question_bank_counts"] = counts
++            plan["files"] += 1
++            plan["bytes"] += output.stat().st_size
+         if plan["session_ids"] and paths.get_chat_history_db().exists():
+             manifests["sessions"] = _snapshot(
+@@ -532,5 +554,5 @@
+             _prune_session_snapshot(database, set(plan["session_ids"]))
+             manifests["sessions"][database.name] = _hash(database)
+-        if _backend() == "pocketbase":
++        if ordinary and _backend() == "pocketbase":
+             atomic_write_json(
+                 root / "snapshot" / "pocketbase.json", _pocketbase_snapshot(plan["session_ids"])
+@@ -887,4 +909,26 @@
+             "INSERT INTO retained_sessions VALUES (?)", [(sid,) for sid in session_ids]
+         )
++        # ON DELETE SET NULL 会留下未选会话的题目。先限定题目与评估的归属，
++        # 复习和逐次记录由外键级联清理。无会话记录仅通过明确选择题库导出。
++        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
++        for table in ("assessment_attempts", "notebook_entries"):
++            if table in tables:
++                conn.execute(
++                    f'DELETE FROM "{table}" WHERE session_id IS NULL '  # nosec B608 - 仅固定表
++                    "OR session_id NOT IN (SELECT id FROM retained_sessions)"
++                )
++        # 诊断中的无会话原题、独立诊断、用户修改的全局知识关系，仅随显式题库备份导出。
++        if "diagnostic_runs" in tables:
++            conn.execute(
++                "DELETE FROM diagnostic_runs WHERE entry_id IS NULL "
++                "OR entry_id NOT IN (SELECT id FROM notebook_entries)"
++            )
++        if "diagnostic_edges" in tables:
++            conn.execute("DELETE FROM diagnostic_edges")
++        if "practice_imports" in tables:
++            conn.execute("DELETE FROM practice_imports")
++        # A selected-chat snapshot must not change another workspace's capture preference.
++        if "question_memory_preferences" in tables:
++            conn.execute("DELETE FROM question_memory_preferences")
+         conn.execute("DELETE FROM sessions WHERE id NOT IN (SELECT id FROM retained_sessions)")
+         conn.execute(
+diff --git a/deeptutor/services/workspace/session_transfer.py b/deeptutor/services/workspace/session_transfer.py
+--- a/deeptutor/services/workspace/session_transfer.py
++++ b/deeptutor/services/workspace/session_transfer.py
+@@ -15,4 +15,8 @@
+ from deeptutor.services.workspace.models import WorkspaceError
+ from deeptutor.services.workspace.references import rebind_local_urls
++
++
++# 这些流水号只在当前数据库排序，其他表不引用。题号、请求 ID 等业务标识仍保留。
++_LOCAL_KEYS = {"turn_events": "id", "notebook_answer_history": "history_id"}
+ 
+ 
+@@ -41,5 +45,5 @@
+         if live:
+             raise WorkspaceError("Wait for active conversations before migrating data.")
+-        tables = _transfer_tables(selected)
++        tables = _transfer_tables(conn, selected)
+         conflicts = _conflicts(conn, selected)
+         if conflicts:
+@@ -48,15 +52,10 @@
+         for table, where in tables:
+             current_table = table
+-            rows = conn.execute(f'SELECT * FROM main."{table}" WHERE {where}').fetchall()  # nosec B608 - fixed tables and local schema; values bound
++            order = " ORDER BY history_id" if table == "notebook_answer_history" else ""
++            rows = conn.execute(f'SELECT * FROM main."{table}" WHERE {where}{order}').fetchall()  # nosec B608 - fixed tables and local schema; values bound
+             if not rows:
+                 continue
+             columns = rows[0].keys()
+-            # ``turn_events.id`` is an AUTOINCREMENT surrogate that nothing
+-            # references. Copying it verbatim collides with unrelated events
+-            # already in the destination; let the destination allocate a new
+-            # id while preserving the event's (turn_id, seq) identity.
+-            insert_columns = [
+-                name for name in columns if not (table == "turn_events" and name == "id")
+-            ]
++            insert_columns = [name for name in columns if name != _LOCAL_KEYS.get(table)]
+             # Preserve extension/legacy fields instead of silently discarding
+             # them when the target was created by a newer schema version.
+@@ -77,8 +76,13 @@
+             for row in rows:
+                 values = dict(row)
+-                values = {
+-                    key: rebind_local_urls(value, workspace_id) if isinstance(value, str) else value
+-                    for key, value in values.items()
+-                }
++                # 历史快照、复习与诊断原文即使包含本地链接，也必须按原文保存。
++                if table not in {
++                    "practice_review_events", "notebook_answer_history", "diagnostic_runs",
++                    "question_memory",
++                }:
++                    values = {
++                        key: rebind_local_urls(value, workspace_id) if isinstance(value, str) else value
++                        for key, value in values.items()
++                    }
+                 if table == "sessions":
+                     prefs = json.loads(values.get("preferences_json") or "{}")
+@@ -92,9 +96,20 @@
+                     if existing and dict(existing) == dict(row):
+                         continue
+-                conn.execute(
++                inserted = conn.execute(
+                     f'INSERT INTO target."{table}" ({column_sql}) VALUES ({placeholders})',  # nosec B608 - fixed tables and local schema; values bound
+                     tuple(values[name] for name in insert_columns),
+                 )
+-                if table == "turn_events":
++                if table == "notebook_entries":
++                    # 新插入错题会触发 practice_capture_insert。清除此条新题的默认值，
++                    # 随后按源库复制状态，否则到期日、版本和累计次数会被重置。
++                    conn.execute(
++                        "DELETE FROM target.practice_review_state WHERE entry_id=?", (row["id"],)
++                    )
++                if table == "notebook_answer_history":
++                    # 旧客户端的 request_id 可空，按本次新分配的行号做一对一回读。
++                    predicate = '"history_id"=?'
++                    keys = ("history_id",)
++                    values["history_id"] = inserted.lastrowid
++                elif table == "turn_events":
+                     predicate = '"turn_id"=? AND "seq"=?'
+                     keys = ("turn_id", "seq")
+@@ -140,6 +155,9 @@
+ 
+ 
+-def _transfer_tables(selected: str):
+-    return [
++def _transfer_tables(conn, selected: str):
++    # 预览不能为旧库补表。正式迁移前 SQLiteSessionStore 会初始化两侧结构。
++    present = {row[0] for row in conn.execute("SELECT name FROM main.sqlite_master WHERE type='table'")}
++    scoped_entries = f"entry_id IN (SELECT id FROM main.notebook_entries WHERE session_id IN ({selected}))"  # nosec B608
++    tables = [
+         ("sessions", f"id IN ({selected})"),
+         ("messages", f"session_id IN ({selected})"),
+@@ -154,15 +172,28 @@
+         ),
+         ("notebook_entries", f"session_id IN ({selected})"),
+-        (
+-            "notebook_entry_categories",
+-            f"entry_id IN (SELECT id FROM main.notebook_entries WHERE session_id IN ({selected}))",  # nosec B608 - fixed tables and local schema; values bound
+-        ),
++        ("notebook_entry_categories", scoped_entries),
+         ("assessment_attempts", f"session_id IN ({selected})"),
+     ]
++    # 主题及标记随原消息移动。是否记录、暂停位置由各工作区独立保存。
++    if "question_memory" in present:
++        tables.append((
++            "question_memory",
++            f"message_id IN (SELECT id FROM main.messages WHERE session_id IN ({selected}))",  # nosec B608
++        ))
++    # 仅随所选原题迁移诊断；独立诊断与工作区的知识依赖不随会话移动。
++    for table in (
++        "practice_review_state",
++        "practice_review_events",
++        "notebook_answer_history",
++        "diagnostic_runs",
++    ):
++        if table in present:
++            tables.append((table, scoped_entries))
++    return tables
+ 
+ 
+ def _conflicts(conn, selected: str) -> list[str]:
+     conflicts = []
+-    for table, where in _transfer_tables(selected):
++    for table, where in _transfer_tables(conn, selected):
+         target_info = conn.execute(f'PRAGMA target.table_info("{table}")').fetchall()
+         if not target_info:
+@@ -180,5 +211,5 @@
+                     keys.append(key)
+         for key in keys:
+-            if not key or (table == "turn_events" and key == ("id",)):
++            if not key or key == (_LOCAL_KEYS.get(table),):
+                 continue
+             quoted_keys = [k.replace('"', '""') for k in key]

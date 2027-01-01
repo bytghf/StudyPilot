@@ -1,0 +1,145 @@
+.card {
+  --ink: #08695f;
+  --orange: #c15a16;
+  --wash: color-mix(in srgb, var(--ink) 11%, var(--background));
+  --quiet: color-mix(in srgb, var(--foreground) 5%, var(--background));
+  margin: 14px 0;
+  width: min(100%, 620px);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+:global(.dark) .card {
+  --ink: #63ddc8;
+  --orange: #ffab72;
+}
+.card > summary,
+.bar,
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.card > summary {
+  cursor: pointer;
+  padding: 11px 14px;
+  list-style: none;
+  color: var(--ink);
+}
+.card > summary::-webkit-details-marker {
+  display: none;
+}
+.card summary svg,
+.card small {
+  flex: none;
+}
+.card summary strong {
+  flex: 1;
+  color: var(--foreground);
+  font-weight: 600;
+}
+.card small,
+.warning,
+.values {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.card[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+.card[open] > summary svg:last-child {
+  transform: rotate(180deg);
+}
+.body {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px;
+}
+.bar {
+  justify-content: space-between;
+  font-size: 13px;
+}
+.bar button {
+  background: var(--quiet);
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+.bar button:hover:enabled {
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.bar button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.scroll {
+  overflow-x: auto;
+}
+.scroll table {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 3px;
+  font-size: 13px;
+  margin: 0;
+}
+.scroll th,
+.scroll td {
+  border: 0;
+  padding: 7px 4px;
+  vertical-align: middle;
+  text-align: center;
+}
+.scroll th {
+  width: 72px;
+  color: var(--muted-foreground);
+  font-weight: 500;
+  text-align: left;
+}
+.scroll td {
+  border-radius: 6px;
+  background: var(--quiet);
+}
+.scroll .on {
+  color: var(--ink);
+  background: var(--wash);
+  box-shadow: inset 0 0 0 1px var(--ink);
+  font-weight: 600;
+}
+.note {
+  padding: 8px 11px;
+  background: var(--wash);
+  color: var(--ink);
+  border-radius: 9px;
+  font-size: 13px;
+}
+.chart {
+  width: 100%;
+  display: block;
+}
+.legend {
+  flex-wrap: wrap;
+  justify-content: center;
+  font-size: 13px;
+}
+.legend i {
+  display: inline-block;
+  width: 14px;
+  height: 4px;
+  margin-right: 5px;
+  vertical-align: middle;
+  border-radius: 4px;
+}
+.values summary {
+  cursor: pointer;
+}

@@ -1,0 +1,6703 @@
+diff --git a/web/contracts/generated/api.ts b/web/contracts/generated/api.ts
+--- a/web/contracts/generated/api.ts
++++ b/web/contracts/generated/api.ts
+@@ -1679,13 +1679,5 @@
+     /**
+      * Get Starter Suggestions
+-     * @description The three starting points for the home composer.
+-     *
+-     *     Returns immediately, even when the set is stale — regeneration happens
+-     *     behind the response. An empty ``suggestions`` list means there is nothing
+-     *     in memory to ground a suggestion in, and the client renders nothing.
+-     *
+-     *     No language parameter: the output language is the learner's own
+-     *     model-output setting, resolved server-side. See
+-     *     :mod:`deeptutor.services.suggestions`.
++     * @description 仅显示当前语言的缓存建议和手动刷新进度。打开首页不会调用模型。
+      */
+     readonly get: operations["get_starter_suggestions_api_dashboard_suggestions_get"];
+@@ -1709,8 +1701,5 @@
+     /**
+      * Refresh Starter Suggestions
+-     * @description Generate a new set now. Backs the reroll control.
+-     *
+-     *     Synchronous, unlike the read: a human clicked and is waiting for a
+-     *     different set.
++     * @description 用户主动请求后才读取学习记录并生成新建议。
+      */
+     readonly post: operations["refresh_starter_suggestions_api_dashboard_suggestions_refresh_post"];
+@@ -2267,4 +2256,24 @@
+     readonly trace?: never;
+   };
++  readonly "/api/knowledge-bases/{kb_name}/document-scope": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    /**
++     * Get Kb Document Scope
++     * @description 返回单份已索引 PDF 的版本，供本轮聊天限定范围。选择文件不授予外发权限。
++     */
++    readonly get: operations["get_kb_document_scope_api_knowledge_bases__kb_name__document_scope_get"];
++    readonly put?: never;
++    readonly post?: never;
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
+   readonly "/api/knowledge-bases/{kb_name}/file-preview-text/{filename}": {
+     readonly parameters: {
+@@ -2338,6 +2347,6 @@
+      *     exceeds the cloud parser's page limit) can be dropped without deleting and
+      *     rebuilding everything. Connected (read-only) and legacy KBs are still
+-     *     rejected. Vectors are not pruned here; ``was_indexed`` tells the caller
+-     *     whether a re-index is needed to purge the file from retrieval.
++     *     rejected. LlamaIndex 用已有向量发布新活动版本，保留历史快照。
++     *     若无法安全清理，则明确返回 deferred，失效页仍由检索层过滤。
+      */
+     readonly delete: operations["delete_kb_file_api_knowledge_bases__kb_name__files__filename__delete"];
+@@ -2604,4 +2613,73 @@
+     readonly trace?: never;
+   };
++  readonly "/api/knowledge-bases/{kb_name}/pdf-integral": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    readonly get?: never;
++    readonly put?: never;
++    /** Kb Pdf Integral */
++    readonly post: operations["kb_pdf_integral_api_knowledge_bases__kb_name__pdf_integral_post"];
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/knowledge-bases/{kb_name}/pdf-local-search": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    readonly get?: never;
++    readonly put?: never;
++    /** Kb Pdf Local Search */
++    readonly post: operations["kb_pdf_local_search_api_knowledge_bases__kb_name__pdf_local_search_post"];
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/knowledge-bases/{kb_name}/pdf-local-text": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    /** Kb Pdf Local Text */
++    readonly get: operations["kb_pdf_local_text_api_knowledge_bases__kb_name__pdf_local_text_get"];
++    readonly put?: never;
++    /** Kb Edit Pdf Local Text */
++    readonly post: operations["kb_edit_pdf_local_text_api_knowledge_bases__kb_name__pdf_local_text_post"];
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/knowledge-bases/{kb_name}/pdf-quality": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    /** Kb Pdf Quality */
++    readonly get: operations["kb_pdf_quality_api_knowledge_bases__kb_name__pdf_quality_get"];
++    readonly put?: never;
++    readonly post?: never;
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
+   readonly "/api/knowledge-bases/{kb_name}/progress": {
+     readonly parameters: {
+@@ -2717,4 +2795,21 @@
+     /** Kb Source Page */
+     readonly get: operations["kb_source_page_api_knowledge_bases__kb_name__source_page_get"];
++    readonly put?: never;
++    readonly post?: never;
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/knowledge-bases/{kb_name}/source-text": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    /** Kb Source Text */
++    readonly get: operations["kb_source_text_api_knowledge_bases__kb_name__source_text_get"];
+     readonly put?: never;
+     readonly post?: never;
+@@ -7019,4 +7114,21 @@
+     readonly trace?: never;
+   };
++  readonly "/api/question-notebook/entries/{entry_id}/history": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    /** Answer History */
++    readonly get: operations["answer_history_api_question_notebook_entries__entry_id__history_get"];
++    readonly put?: never;
++    readonly post?: never;
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
+   readonly "/api/question-notebook/entries/categories/bulk": {
+     readonly parameters: {
+@@ -7107,4 +7219,22 @@
+     readonly trace?: never;
+   };
++  readonly "/api/question-notebook/practice/diagnosis": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    /** Diagnostic Profile */
++    readonly get: operations["diagnostic_profile_api_question_notebook_practice_diagnosis_get"];
++    readonly put?: never;
++    /** Diagnostic Action */
++    readonly post: operations["diagnostic_action_api_question_notebook_practice_diagnosis_post"];
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
+   readonly "/api/question-notebook/practice/import/commit": {
+     readonly parameters: {
+@@ -7158,4 +7288,264 @@
+     readonly trace?: never;
+   };
++  readonly "/api/question-notebook/practice/papers": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    /** Paper Catalog */
++    readonly get: operations["paper_catalog_api_question_notebook_practice_papers_get"];
++    readonly put?: never;
++    readonly post?: never;
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/question-notebook/practice/papers/{paper_id}": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    /** Read Paper */
++    readonly get: operations["read_paper_api_question_notebook_practice_papers__paper_id__get"];
++    readonly put?: never;
++    readonly post?: never;
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/question-notebook/practice/papers/{paper_id}/print": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    /** Print Paper */
++    readonly get: operations["print_paper_api_question_notebook_practice_papers__paper_id__print_get"];
++    readonly put?: never;
++    readonly post?: never;
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/question-notebook/practice/papers/{paper_id}/remedy": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    readonly get?: never;
++    readonly put?: never;
++    /** Open Drill */
++    readonly post: operations["open_drill_api_question_notebook_practice_papers__paper_id__remedy_post"];
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/question-notebook/practice/papers/{paper_id}/scores": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    /** Read Results */
++    readonly get: operations["read_results_api_question_notebook_practice_papers__paper_id__scores_get"];
++    readonly put?: never;
++    /** Add Result */
++    readonly post: operations["add_result_api_question_notebook_practice_papers__paper_id__scores_post"];
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/question-notebook/practice/papers/backtests": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    /** Plans */
++    readonly get: operations["plans_api_question_notebook_practice_papers_backtests_get"];
++    readonly put?: never;
++    readonly post?: never;
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/question-notebook/practice/papers/backtests/{plan_id}/evaluate": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    readonly get?: never;
++    readonly put?: never;
++    /** Evaluate Plan */
++    readonly post: operations["evaluate_plan_api_question_notebook_practice_papers_backtests__plan_id__evaluate_post"];
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/question-notebook/practice/papers/backtests/freeze": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    readonly get?: never;
++    readonly put?: never;
++    /** Freeze Plan */
++    readonly post: operations["freeze_plan_api_question_notebook_practice_papers_backtests_freeze_post"];
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/question-notebook/practice/papers/compose": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    readonly get?: never;
++    readonly put?: never;
++    /** Compose Paper */
++    readonly post: operations["compose_paper_api_question_notebook_practice_papers_compose_post"];
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/question-notebook/practice/papers/example": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    /** Paper Example */
++    readonly get: operations["paper_example_api_question_notebook_practice_papers_example_get"];
++    readonly put?: never;
++    readonly post?: never;
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/question-notebook/practice/papers/preview": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    readonly get?: never;
++    readonly put?: never;
++    /** Preview File */
++    readonly post: operations["preview_file_api_question_notebook_practice_papers_preview_post"];
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/question-notebook/practice/papers/public-408": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    /**
++     * Public Outline
++     * @description 只读用户选中的那一年，封存校验先于打开本地资源。
++     */
++    readonly get: operations["public_outline_api_question_notebook_practice_papers_public_408_get"];
++    readonly put?: never;
++    readonly post?: never;
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/question-notebook/practice/papers/save": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    readonly get?: never;
++    readonly put?: never;
++    /** Save Paper */
++    readonly post: operations["save_paper_api_question_notebook_practice_papers_save_post"];
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/question-notebook/practice/papers/seal": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    readonly get?: never;
++    readonly put?: never;
++    /** Mark Sealed */
++    readonly post: operations["mark_sealed_api_question_notebook_practice_papers_seal_post"];
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/question-notebook/practice/question-memory": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    /** Question Memory Profile */
++    readonly get: operations["question_memory_profile_api_question_notebook_practice_question_memory_get"];
++    readonly put?: never;
++    /** Question Memory Action */
++    readonly post: operations["question_memory_action_api_question_notebook_practice_question_memory_post"];
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
+   readonly "/api/question-notebook/practice/questions/{entry_id}": {
+     readonly parameters: {
+@@ -7218,4 +7608,21 @@
+     /** Queue */
+     readonly get: operations["queue_api_question_notebook_practice_queue_get"];
++    readonly put?: never;
++    readonly post?: never;
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/question-notebook/practice/study-sections": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    /** Study Sections */
++    readonly get: operations["study_sections_api_question_notebook_practice_study_sections_get"];
+     readonly put?: never;
+     readonly post?: never;
+@@ -8565,4 +8972,22 @@
+      */
+     readonly post: operations["apply_catalog_service_api_settings_apply_service_post"];
++    readonly delete?: never;
++    readonly options?: never;
++    readonly head?: never;
++    readonly patch?: never;
++    readonly trace?: never;
++  };
++  readonly "/api/settings/budget": {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: never;
++      readonly path?: never;
++      readonly cookie?: never;
++    };
++    /** Get Model Budget */
++    readonly get: operations["get_model_budget_api_settings_budget_get"];
++    /** Update Model Budget */
++    readonly put: operations["update_model_budget_api_settings_budget_put"];
++    readonly post?: never;
+     readonly delete?: never;
+     readonly options?: never;
+@@ -13046,4 +13471,84 @@
+         readonly [key: string]: number | string;
+       };
++    };
++    /** BudgetGroup */
++    readonly BudgetGroup: {
++      /** Calls */
++      readonly calls: number;
++      /** Input Tokens */
++      readonly input_tokens: number;
++      /** Name */
++      readonly name: string;
++      /** Output Tokens */
++      readonly output_tokens: number;
++      /** Reserved Cny */
++      readonly reserved_cny: number;
++      /** Spent Cny */
++      readonly spent_cny: number;
++    };
++    /** BudgetLimitUpdate */
++    readonly BudgetLimitUpdate: {
++      /** Limit Cny */
++      readonly limit_cny: number;
++    };
++    /** BudgetRecord */
++    readonly BudgetRecord: {
++      /** Cached Tokens */
++      readonly cached_tokens: number;
++      /** Feature */
++      readonly feature: string;
++      /** Input Tokens */
++      readonly input_tokens: number;
++      /** Model */
++      readonly model: string;
++      /** Output Tokens */
++      readonly output_tokens: number;
++      /** Provider */
++      readonly provider: string;
++      /** Reserved Cny */
++      readonly reserved_cny: number;
++      /** Spent Cny */
++      readonly spent_cny: number;
++      /** Started At */
++      readonly started_at: string;
++      /**
++       * Status
++       * @enum {string}
++       */
++      readonly status:
++        "reserved" | "success" | "estimated" | "failed" | "uncertain";
++    };
++    /** BudgetSummary */
++    readonly BudgetSummary: {
++      /** By Day */
++      readonly by_day: readonly components["schemas"]["BudgetGroup"][];
++      /** By Feature */
++      readonly by_feature: readonly components["schemas"]["BudgetGroup"][];
++      /** By Model */
++      readonly by_model: readonly components["schemas"]["BudgetGroup"][];
++      /** By Provider */
++      readonly by_provider: readonly components["schemas"]["BudgetGroup"][];
++      /** Current Month */
++      readonly current_month: string;
++      /** Exhausted */
++      readonly exhausted: boolean;
++      /** Limit Cny */
++      readonly limit_cny: number;
++      /** Month */
++      readonly month: string;
++      /** Page */
++      readonly page: number;
++      /** Records */
++      readonly records: readonly components["schemas"]["BudgetRecord"][];
++      /** Remaining Cny */
++      readonly remaining_cny: number;
++      /** Reserved Cny */
++      readonly reserved_cny: number;
++      /** Spent Cny */
++      readonly spent_cny: number;
++      /** Total Calls */
++      readonly total_calls: number;
++      /** Warning */
++      readonly warning: boolean;
+     };
+     /** BuiltinToolPayload */
+@@ -14074,4 +14579,6 @@
+       readonly path?: string | null;
+       readonly resources?: components["schemas"]["WorkspaceResources"] | null;
++      /** Study Group */
++      readonly study_group?: string | null;
+     };
+     /** DailyUsage */
+@@ -14245,4 +14752,35 @@
+       /** Pin */
+       readonly pin: string;
++    };
++    /** DiagnosticCommand */
++    readonly DiagnosticCommand: {
++      /**
++       * Action
++       * @enum {string}
++       */
++      readonly action:
++        "start" | "answer" | "hint" | "edges" | "note" | "dispute";
++      /** Answer */
++      readonly answer?: string | null;
++      /** Edges */
++      readonly edges?: readonly (readonly [string, string])[] | null;
++      /** Entry Id */
++      readonly entry_id?: number | null;
++      /** Independent */
++      readonly independent?: boolean | null;
++      /** Lesson */
++      readonly lesson?: string | null;
++      /** Note */
++      readonly note?: string | null;
++      /** Previous Edges */
++      readonly previous_edges?: readonly (readonly [string, string])[] | null;
++      /** Reason */
++      readonly reason?: string | null;
++      /** Request Id */
++      readonly request_id: string;
++      /** Revision */
++      readonly revision?: number | null;
++      /** Run Id */
++      readonly run_id?: string | null;
+     };
+     /**
+@@ -14520,4 +15058,6 @@
+       /** Is Correct */
+       readonly is_correct?: boolean | null;
++      /** Request Id */
++      readonly request_id?: string | null;
+       /** Resolved */
+       readonly resolved?: boolean | null;
+@@ -15098,4 +15638,20 @@
+       /** Status */
+       readonly status?: string | null;
++    };
++    /**
++     * KnowledgeDocumentScope
++     * @description 按本轮已挂载的单份资料收窄范围，不能授予访问权限。
++     */
++    readonly KnowledgeDocumentScope: {
++      /** Kb Name */
++      readonly kb_name: string;
++      /** Selection */
++      readonly selection?:
++        | components["schemas"]["PdfTextSelection"]
++        | components["schemas"]["PdfRegionSelection"];
++      /** Source Hash */
++      readonly source_hash: string;
++      /** Source Path */
++      readonly source_path: string;
+     };
+     /** KnowledgeMovePayload */
+@@ -16173,4 +16729,38 @@
+       readonly ssrf_protection_enabled?: boolean | null;
+     };
++    /** NotebookAnswerItem */
++    readonly NotebookAnswerItem: {
++      /** Hints Used */
++      readonly hints_used: number | null;
++      /** History Id */
++      readonly history_id: number;
++      /** Image Count */
++      readonly image_count: number;
++      /** Independent */
++      readonly independent: boolean | null;
++      /** Legacy */
++      readonly legacy: boolean;
++      /** Question */
++      readonly question: string;
++      /** Recorded At */
++      readonly recorded_at: string;
++      /** Response Time */
++      readonly response_time: number | null;
++      /**
++       * Result
++       * @enum {string}
++       */
++      readonly result:
++        "correct" | "incorrect" | "partial" | "ungraded" | "voided";
++      /** User Answer */
++      readonly user_answer: string;
++    };
++    /** NotebookAnswerList */
++    readonly NotebookAnswerList: {
++      /** Items */
++      readonly items: readonly components["schemas"]["NotebookAnswerItem"][];
++      /** Total */
++      readonly total: number;
++    };
+     /** NotebookCaptureRequest */
+     readonly NotebookCaptureRequest: {
+@@ -16250,4 +16840,6 @@
+       /** Id */
+       readonly id: number;
++      /** Independent */
++      readonly independent?: boolean | null;
+       /**
+        * Is Correct
+@@ -16312,4 +16904,6 @@
+        */
+       readonly question_type: string;
++      /** Request Id */
++      readonly request_id?: string | null;
+       /**
+        * Resolved
+@@ -16562,4 +17156,176 @@
+       readonly token: string;
+     };
++    /** PaperComposition */
++    readonly PaperComposition: {
++      /** Applied */
++      readonly applied: number;
++      /** Basic */
++      readonly basic: number;
++      /**
++       * Difficulty
++       * @default standard
++       * @enum {string}
++       */
++      readonly difficulty: "basic" | "standard" | "challenge";
++      /**
++       * Edition
++       * @default 1
++       */
++      readonly edition: number;
++      /**
++       * Focus
++       * @enum {string}
++       */
++      readonly focus:
++        | "fullmath"
++        | "adaptive"
++        | "full408"
++        | "mixed"
++        | "paging"
++        | "arq"
++        | "integral";
++      /**
++       * Include Sections
++       * @default false
++       */
++      readonly include_sections: boolean;
++      /**
++       * Prefer Questions
++       * @default false
++       */
++      readonly prefer_questions: boolean;
++      /**
++       * Subject
++       * @enum {string}
++       */
++      readonly subject: "408" | "math1" | "math2";
++      /** Year */
++      readonly year: number;
++    };
++    /** PaperDraft */
++    readonly PaperDraft: {
++      /**
++       * Edition
++       * @default 1
++       */
++      readonly edition: number;
++      /** Id */
++      readonly id?: string | null;
++      /** Items */
++      readonly items: readonly components["schemas"]["PaperItem"][];
++      /**
++       * Mode
++       * @enum {string}
++       */
++      readonly mode: "real" | "sample";
++      /** Revision */
++      readonly revision?: number | null;
++      /** Structure */
++      readonly structure: string;
++      /**
++       * Subject
++       * @enum {string}
++       */
++      readonly subject: "408" | "math1" | "math2";
++      /** Title */
++      readonly title: string;
++      /** Year */
++      readonly year: number;
++    };
++    /** PaperItem */
++    readonly PaperItem: {
++      /**
++       * Answer
++       * @default
++       */
++      readonly answer: string;
++      /** Chapter */
++      readonly chapter: string;
++      /**
++       * Explanation
++       * @default
++       */
++      readonly explanation: string;
++      /** Kind */
++      readonly kind: string;
++      /** Number */
++      readonly number: string;
++      /** Page */
++      readonly page: number;
++      /** Points */
++      readonly points: number;
++      /** Question */
++      readonly question: string;
++      /** Topic */
++      readonly topic: string;
++    };
++    /** PaperPlan */
++    readonly PaperPlan: {
++      /** K */
++      readonly k: number;
++      /**
++       * Mode
++       * @enum {string}
++       */
++      readonly mode: "real" | "sample";
++      /** Structure */
++      readonly structure: string;
++      /**
++       * Subject
++       * @enum {string}
++       */
++      readonly subject: "408" | "math1" | "math2";
++      /** Year */
++      readonly year: number;
++    };
++    /** PaperRemedy */
++    readonly PaperRemedy: {
++      /** Attempt Id */
++      readonly attempt_id: string;
++      /** Index */
++      readonly index: number;
++      /**
++       * Lesson
++       * @enum {string}
++       */
++      readonly lesson: "paging" | "arq" | "integral";
++      /** Revision */
++      readonly revision: number;
++    };
++    /** PaperScore */
++    readonly PaperScore: {
++      /** Attempt Id */
++      readonly attempt_id: string;
++      /** Revision */
++      readonly revision: number;
++      /** Scores */
++      readonly scores: readonly (number | null)[];
++    };
++    /** PaperSeal */
++    readonly PaperSeal: {
++      /**
++       * Edition
++       * @default 1
++       */
++      readonly edition: number;
++      /** Id */
++      readonly id?: string | null;
++      /**
++       * Mode
++       * @enum {string}
++       */
++      readonly mode: "real" | "sample";
++      /** Revision */
++      readonly revision?: number | null;
++      /** Sealed */
++      readonly sealed: boolean;
++      /**
++       * Subject
++       * @enum {string}
++       */
++      readonly subject: "408" | "math1" | "math2";
++      /** Year */
++      readonly year: number;
++    };
+     /** PartnerGroupMessageRequest */
+     readonly PartnerGroupMessageRequest: {
+@@ -16644,4 +17410,74 @@
+       readonly expected_revision?: number | null;
+     };
++    /** PdfIntegralRequest */
++    readonly PdfIntegralRequest: {
++      /** Page */
++      readonly page: number;
++      readonly parameters?: components["schemas"]["PowerBounds"] | null;
++      readonly selection?: components["schemas"]["PdfTextSelection"] | null;
++      /** Source Hash */
++      readonly source_hash: string;
++      /** Source Path */
++      readonly source_path: string;
++    };
++    /** PdfLocalCorrection */
++    readonly PdfLocalCorrection: {
++      /** Page */
++      readonly page: number;
++      /** Revision */
++      readonly revision: string;
++      /** Source Hash */
++      readonly source_hash: string;
++      /** Source Path */
++      readonly source_path: string;
++      /** Text */
++      readonly text: string | null;
++    };
++    /** PdfLocalSearch */
++    readonly PdfLocalSearch: {
++      /**
++       * Pages
++       * @description 从 1 开始的 PDF 物理页码。省略时搜索全文，空列表不检索任何页。
++       */
++      readonly pages?: readonly number[];
++      /** Query */
++      readonly query: string;
++      /** Source Hash */
++      readonly source_hash: string;
++      /** Source Path */
++      readonly source_path: string;
++    };
++    /**
++     * PdfRegionSelection
++     * @description 裁剪坐标相对原页左上角归一化，实际像素由服务端读取。
++     */
++    readonly PdfRegionSelection: {
++      /**
++       * Kind
++       * @constant
++       */
++      readonly kind: "region";
++      /** Page */
++      readonly page: number;
++      /** Rect */
++      readonly rect: readonly number[];
++    };
++    /**
++     * PdfTextSelection
++     * @description 原文按行拼接，使用 Unicode 码点的左闭右开区间。
++     */
++    readonly PdfTextSelection: {
++      /** End */
++      readonly end: number;
++      /**
++       * Kind
++       * @constant
++       */
++      readonly kind: "text";
++      /** Page */
++      readonly page: number;
++      /** Start */
++      readonly start: number;
++    };
+     /** PositionInfo */
+     readonly PositionInfo: {
+@@ -16675,4 +17511,13 @@
+        */
+       readonly source_anchor: string;
++    };
++    /** PowerBounds */
++    readonly PowerBounds: {
++      /** Lower */
++      readonly lower: string;
++      /** Power */
++      readonly power: number;
++      /** Upper */
++      readonly upper: string;
+     };
+     /** PracticeAnalytics */
+@@ -16946,4 +17791,30 @@
+       readonly wrong: number;
+     };
++    /** QuestionMemoryAction */
++    readonly QuestionMemoryAction: {
++      /**
++       * Action
++       * @enum {string}
++       */
++      readonly action:
++        | "pause"
++        | "resume"
++        | "resolve"
++        | "ignore"
++        | "undo"
++        | "allow_recall"
++        | "disable_recall"
++        | "save_memory";
++      /** Latest Id */
++      readonly latest_id?: number | null;
++      /** Markdown */
++      readonly markdown?: string | null;
++      /** Revision */
++      readonly revision?: string | null;
++      /** Subject */
++      readonly subject?: ("408" | "math" | "other") | null;
++      /** Topic */
++      readonly topic?: string | null;
++    };
+     /** QuizAnswerItem */
+     readonly QuizAnswerItem: {
+@@ -17059,4 +17930,9 @@
+       /** Answers */
+       readonly answers?: readonly components["schemas"]["QuizResultItem"][];
++      /**
++       * Report Only
++       * @default false
++       */
++      readonly report_only: boolean;
+       /**
+        * Turn Id
+@@ -18385,4 +19261,9 @@
+       readonly create_target: string | null;
+       /**
++       * Follow Default Llm
++       * @default false
++       */
++      readonly follow_default_llm: boolean;
++      /**
+        * Followup Question Context
+        * @default null
+@@ -18393,4 +19274,6 @@
+       /** History References */
+       readonly history_references?: readonly string[];
++      /** Kb Document Scope */
++      readonly kb_document_scope?: components["schemas"]["KnowledgeDocumentScope"];
+       /** Knowledge Bases */
+       readonly knowledge_bases?: readonly string[];
+@@ -18527,4 +19410,6 @@
+        */
+       readonly superseded_turn_id: string | null;
++      /** @default null */
++      readonly task_llm_selection: components["schemas"]["LLMSelection"] | null;
+       /**
+        * Timed Media Id
+@@ -18540,4 +19425,6 @@
+        */
+       readonly tools: readonly string[] | null;
++      /** @default null */
++      readonly turn_llm_selection: components["schemas"]["LLMSelection"] | null;
+       /**
+        * Workspace Id
+@@ -18932,4 +19819,6 @@
+       readonly name?: string | null;
+       readonly resources?: components["schemas"]["WorkspaceResources"] | null;
++      /** Study Order */
++      readonly study_order?: number | null;
+     };
+     /** UploadConflictBody */
+@@ -18972,4 +19861,6 @@
+        */
+       readonly hints_used: number;
++      /** Independent */
++      readonly independent?: boolean | null;
+       /**
+        * Is Correct
+@@ -19024,4 +19915,6 @@
+        */
+       readonly question_type: string;
++      /** Request Id */
++      readonly request_id?: string | null;
+       /** Response Time */
+       readonly response_time?: number | null;
+@@ -19568,4 +20461,9 @@
+ export type SchemaBranchSelectionRequest =
+   components["schemas"]["BranchSelectionRequest"];
++export type SchemaBudgetGroup = components["schemas"]["BudgetGroup"];
++export type SchemaBudgetLimitUpdate =
++  components["schemas"]["BudgetLimitUpdate"];
++export type SchemaBudgetRecord = components["schemas"]["BudgetRecord"];
++export type SchemaBudgetSummary = components["schemas"]["BudgetSummary"];
+ export type SchemaBuiltinToolPayload =
+   components["schemas"]["BuiltinToolPayload"];
+@@ -19700,4 +20598,6 @@
+ export type SchemaDeviceLoginRequest =
+   components["schemas"]["DeviceLoginRequest"];
++export type SchemaDiagnosticCommand =
++  components["schemas"]["DiagnosticCommand"];
+ export type SchemaDisplaySettings = components["schemas"]["DisplaySettings"];
+ export type SchemaDoclingRemoteTest =
+@@ -19794,4 +20694,6 @@
+ export type SchemaKnowledgeBaseInfo =
+   components["schemas"]["KnowledgeBaseInfo"];
++export type SchemaKnowledgeDocumentScope =
++  components["schemas"]["KnowledgeDocumentScope"];
+ export type SchemaKnowledgeMovePayload =
+   components["schemas"]["KnowledgeMovePayload"];
+@@ -19870,4 +20772,8 @@
+ export type SchemaNetworkSettingsUpdate =
+   components["schemas"]["NetworkSettingsUpdate"];
++export type SchemaNotebookAnswerItem =
++  components["schemas"]["NotebookAnswerItem"];
++export type SchemaNotebookAnswerList =
++  components["schemas"]["NotebookAnswerList"];
+ export type SchemaNotebookCaptureRequest =
+   components["schemas"]["NotebookCaptureRequest"];
+@@ -19893,4 +20799,11 @@
+ export type SchemaPairRequest = components["schemas"]["PairRequest"];
+ export type SchemaPairResponse = components["schemas"]["PairResponse"];
++export type SchemaPaperComposition = components["schemas"]["PaperComposition"];
++export type SchemaPaperDraft = components["schemas"]["PaperDraft"];
++export type SchemaPaperItem = components["schemas"]["PaperItem"];
++export type SchemaPaperPlan = components["schemas"]["PaperPlan"];
++export type SchemaPaperRemedy = components["schemas"]["PaperRemedy"];
++export type SchemaPaperScore = components["schemas"]["PaperScore"];
++export type SchemaPaperSeal = components["schemas"]["PaperSeal"];
+ export type SchemaPartnerGroupMessageRequest =
+   components["schemas"]["PartnerGroupMessageRequest"];
+@@ -19907,6 +20820,15 @@
+   components["schemas"]["PathReviewStrategyRequest"];
+ export type SchemaPauseBookRequest = components["schemas"]["PauseBookRequest"];
++export type SchemaPdfIntegralRequest =
++  components["schemas"]["PdfIntegralRequest"];
++export type SchemaPdfLocalCorrection =
++  components["schemas"]["PdfLocalCorrection"];
++export type SchemaPdfLocalSearch = components["schemas"]["PdfLocalSearch"];
++export type SchemaPdfRegionSelection =
++  components["schemas"]["PdfRegionSelection"];
++export type SchemaPdfTextSelection = components["schemas"]["PdfTextSelection"];
+ export type SchemaPositionInfo = components["schemas"]["PositionInfo"];
+ export type SchemaPositionPayload = components["schemas"]["PositionPayload"];
++export type SchemaPowerBounds = components["schemas"]["PowerBounds"];
+ export type SchemaPracticeAnalytics =
+   components["schemas"]["PracticeAnalytics"];
+@@ -19935,4 +20857,6 @@
+ export type SchemaQuestionBankStats =
+   components["schemas"]["QuestionBankStats"];
++export type SchemaQuestionMemoryAction =
++  components["schemas"]["QuestionMemoryAction"];
+ export type SchemaQuizAnswerItem = components["schemas"]["QuizAnswerItem"];
+ export type SchemaQuizAnswersPayload =
+@@ -25336,4 +26260,41 @@
+     };
+   };
++  readonly get_kb_document_scope_api_knowledge_bases__kb_name__document_scope_get: {
++    readonly parameters: {
++      readonly query: {
++        readonly source_path: string;
++      };
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path: {
++        readonly kb_name: string;
++      };
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["KnowledgeDocumentScope"];
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
+   readonly serve_kb_raw_file_text_preview_api_knowledge_bases__kb_name__file_preview_text__filename__get: {
+     readonly parameters: {
+@@ -25409,5 +26370,7 @@
+   readonly serve_kb_raw_file_api_knowledge_bases__kb_name__files__filename__get: {
+     readonly parameters: {
+-      readonly query?: never;
++      readonly query?: {
++        readonly source_hash?: string | null;
++      };
+       readonly header?: {
+         readonly Authorization?: string | null;
+@@ -25964,4 +26927,197 @@
+     };
+   };
++  readonly kb_pdf_integral_api_knowledge_bases__kb_name__pdf_integral_post: {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path: {
++        readonly kb_name: string;
++      };
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody: {
++      readonly content: {
++        readonly "application/json": components["schemas"]["PdfIntegralRequest"];
++      };
++    };
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly kb_pdf_local_search_api_knowledge_bases__kb_name__pdf_local_search_post: {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path: {
++        readonly kb_name: string;
++      };
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody: {
++      readonly content: {
++        readonly "application/json": components["schemas"]["PdfLocalSearch"];
++      };
++    };
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly kb_pdf_local_text_api_knowledge_bases__kb_name__pdf_local_text_get: {
++    readonly parameters: {
++      readonly query: {
++        readonly page: number;
++        readonly source_hash: string;
++        readonly source_path: string;
++      };
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path: {
++        readonly kb_name: string;
++      };
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly kb_edit_pdf_local_text_api_knowledge_bases__kb_name__pdf_local_text_post: {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path: {
++        readonly kb_name: string;
++      };
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody: {
++      readonly content: {
++        readonly "application/json": components["schemas"]["PdfLocalCorrection"];
++      };
++    };
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly kb_pdf_quality_api_knowledge_bases__kb_name__pdf_quality_get: {
++    readonly parameters: {
++      readonly query: {
++        readonly source_path: string;
++      };
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path: {
++        readonly kb_name: string;
++      };
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
+   readonly get_progress_api_knowledge_bases__kb_name__progress_get: {
+     readonly parameters: {
+@@ -26157,4 +27313,43 @@
+         readonly region?: string;
+         readonly source_hash?: string;
++        readonly source_path: string;
++      };
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path: {
++        readonly kb_name: string;
++      };
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly kb_source_text_api_knowledge_bases__kb_name__source_text_get: {
++    readonly parameters: {
++      readonly query: {
++        readonly page: number;
++        readonly source_hash: string;
+         readonly source_path: string;
+       };
+@@ -35789,4 +36984,42 @@
+     };
+   };
++  readonly answer_history_api_question_notebook_entries__entry_id__history_get: {
++    readonly parameters: {
++      readonly query?: {
++        readonly limit?: number;
++        readonly offset?: number;
++      };
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path: {
++        readonly entry_id: number;
++      };
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["NotebookAnswerList"];
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
+   readonly bulk_link_entries_api_question_notebook_entries_categories_bulk_post: {
+     readonly parameters: {
+@@ -35974,4 +37207,77 @@
+     };
+   };
++  readonly diagnostic_profile_api_question_notebook_practice_diagnosis_get: {
++    readonly parameters: {
++      readonly query?: {
++        readonly entry_id?: number | null;
++        readonly run_id?: string | null;
++      };
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path?: never;
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly diagnostic_action_api_question_notebook_practice_diagnosis_post: {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path?: never;
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody: {
++      readonly content: {
++        readonly "application/json": components["schemas"]["DiagnosticCommand"];
++      };
++    };
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
+   readonly import_commit_api_question_notebook_practice_import_commit_post: {
+     readonly parameters: {
+@@ -36062,4 +37368,617 @@
+     };
+     readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly paper_catalog_api_question_notebook_practice_papers_get: {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path?: never;
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly read_paper_api_question_notebook_practice_papers__paper_id__get: {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path: {
++        readonly paper_id: string;
++      };
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly print_paper_api_question_notebook_practice_papers__paper_id__print_get: {
++    readonly parameters: {
++      readonly query?: {
++        readonly solutions?: boolean;
++      };
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path: {
++        readonly paper_id: string;
++      };
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content?: never;
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly open_drill_api_question_notebook_practice_papers__paper_id__remedy_post: {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path: {
++        readonly paper_id: string;
++      };
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody: {
++      readonly content: {
++        readonly "application/json": components["schemas"]["PaperRemedy"];
++      };
++    };
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly read_results_api_question_notebook_practice_papers__paper_id__scores_get: {
++    readonly parameters: {
++      readonly query: {
++        readonly revision: number;
++      };
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path: {
++        readonly paper_id: string;
++      };
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly add_result_api_question_notebook_practice_papers__paper_id__scores_post: {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path: {
++        readonly paper_id: string;
++      };
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody: {
++      readonly content: {
++        readonly "application/json": components["schemas"]["PaperScore"];
++      };
++    };
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly plans_api_question_notebook_practice_papers_backtests_get: {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path?: never;
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly evaluate_plan_api_question_notebook_practice_papers_backtests__plan_id__evaluate_post: {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path: {
++        readonly plan_id: string;
++      };
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly freeze_plan_api_question_notebook_practice_papers_backtests_freeze_post: {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path?: never;
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody: {
++      readonly content: {
++        readonly "application/json": components["schemas"]["PaperPlan"];
++      };
++    };
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly compose_paper_api_question_notebook_practice_papers_compose_post: {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path?: never;
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody: {
++      readonly content: {
++        readonly "application/json": components["schemas"]["PaperComposition"];
++      };
++    };
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly paper_example_api_question_notebook_practice_papers_example_get: {
++    readonly parameters: {
++      readonly query: {
++        readonly subject: "408" | "math1" | "math2";
++        readonly year: number;
++      };
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path?: never;
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly preview_file_api_question_notebook_practice_papers_preview_post: {
++    readonly parameters: {
++      readonly query: {
++        readonly edition?: number;
++        readonly mode: "real" | "sample";
++        readonly subject: "408" | "math1" | "math2";
++        readonly year: number;
++      };
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path?: never;
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly public_outline_api_question_notebook_practice_papers_public_408_get: {
++    readonly parameters: {
++      readonly query: {
++        readonly year: number;
++      };
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path?: never;
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly save_paper_api_question_notebook_practice_papers_save_post: {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path?: never;
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody: {
++      readonly content: {
++        readonly "application/json": components["schemas"]["PaperDraft"];
++      };
++    };
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly mark_sealed_api_question_notebook_practice_papers_seal_post: {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path?: never;
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody: {
++      readonly content: {
++        readonly "application/json": components["schemas"]["PaperSeal"];
++      };
++    };
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly question_memory_profile_api_question_notebook_practice_question_memory_get: {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path?: never;
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly question_memory_action_api_question_notebook_practice_question_memory_post: {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path?: never;
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody: {
++      readonly content: {
++        readonly "application/json": components["schemas"]["QuestionMemoryAction"];
++      };
++    };
+     readonly responses: {
+       /** @description Successful Response */
+@@ -36220,4 +38139,37 @@
+         content: {
+           readonly "application/json": readonly components["schemas"]["PracticeQuestion"][];
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly study_sections_api_question_notebook_practice_study_sections_get: {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path?: never;
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": unknown;
+         };
+       };
+@@ -39323,4 +41275,77 @@
+         content: {
+           readonly "application/json": unknown;
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly get_model_budget_api_settings_budget_get: {
++    readonly parameters: {
++      readonly query?: {
++        readonly month?: string | null;
++        readonly page?: number;
++      };
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path?: never;
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody?: never;
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["BudgetSummary"];
++        };
++      };
++      /** @description Validation Error */
++      readonly 422: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["HTTPValidationError"];
++        };
++      };
++    };
++  };
++  readonly update_model_budget_api_settings_budget_put: {
++    readonly parameters: {
++      readonly query?: never;
++      readonly header?: {
++        readonly Authorization?: string | null;
++      };
++      readonly path?: never;
++      readonly cookie?: {
++        readonly dt_token?: string | null;
++      };
++    };
++    readonly requestBody: {
++      readonly content: {
++        readonly "application/json": components["schemas"]["BudgetLimitUpdate"];
++      };
++    };
++    readonly responses: {
++      /** @description Successful Response */
++      readonly 200: {
++        headers: {
++          readonly [name: string]: unknown;
++        };
++        content: {
++          readonly "application/json": components["schemas"]["BudgetSummary"];
+         };
+       };
+diff --git a/web/contracts/generated/turn-protocol.ts b/web/contracts/generated/turn-protocol.ts
+--- a/web/contracts/generated/turn-protocol.ts
++++ b/web/contracts/generated/turn-protocol.ts
+@@ -36,8 +36,24 @@
+ export type Content = string;
+ export type CreateTarget = string | null;
++export type FollowDefaultLlm = boolean;
+ export type FollowupQuestionContext = {
+   [k: string]: unknown;
+ } | null;
+ export type HistoryReferences = string[];
++export type KbName = string;
++export type Selection = PdfTextSelection | PdfRegionSelection;
++export type End = number;
++export type Kind = "text";
++export type Page = number;
++export type Start = number;
++export type Kind1 = "region";
++export type Page1 = number;
++/**
++ * @minItems 4
++ * @maxItems 4
++ */
++export type Rect = [number, number, number, number];
++export type SourceHash = string;
++export type SourcePath = string;
+ export type KnowledgeBases = string[];
+ export type Language = string | null;
+@@ -60,5 +76,5 @@
+ export type NoteDocumentId = string | null;
+ export type BlockId = string;
+-export type Kind = string;
++export type Kind2 = string;
+ export type NotebookId = string;
+ export type RecordIds = string[];
+@@ -81,5 +97,5 @@
+ export type ReadingReferences = ReadingReference[];
+ export type Locator = number | null;
+-export type Selection = string | null;
++export type Selection1 = string | null;
+ export type TimeSeconds = number | null;
+ export type ReadingWorkspaceId = string | null;
+@@ -297,6 +313,8 @@
+   content: Content;
+   create_target?: CreateTarget;
++  follow_default_llm?: FollowDefaultLlm;
+   followup_question_context?: FollowupQuestionContext;
+   history_references?: HistoryReferences;
++  kb_document_scope?: KbDocumentScope;
+   knowledge_bases?: KnowledgeBases;
+   language?: Language;
+@@ -333,7 +351,9 @@
+   subagent_consult_budget?: SubagentConsultBudget;
+   superseded_turn_id?: SupersededTurnId;
++  task_llm_selection?: LLMSelection | null;
+   timed_media_id?: TimedMediaId;
+   timed_media_viewport?: TimedMediaViewport | null;
+   tools?: Tools;
++  turn_llm_selection?: LLMSelection | null;
+   type?: Type1;
+   workspace_id?: WorkspaceId;
+@@ -364,4 +384,36 @@
+ }
+ /**
++ * 按本轮已挂载的单份资料收窄范围，不能授予访问权限。
++ */
++export interface KbDocumentScope {
++  kb_name: KbName;
++  selection?: Selection;
++  source_hash: SourceHash;
++  source_path: SourcePath;
++}
++/**
++ * 原文按行拼接，使用 Unicode 码点的左闭右开区间。
++ *
++ * This interface was referenced by `TurnProtocolDocument`'s JSON-Schema
++ * via the `definition` "PdfTextSelection".
++ */
++export interface PdfTextSelection {
++  end: End;
++  kind: Kind;
++  page: Page;
++  start: Start;
++}
++/**
++ * 裁剪坐标相对原页左上角归一化，实际像素由服务端读取。
++ *
++ * This interface was referenced by `TurnProtocolDocument`'s JSON-Schema
++ * via the `definition` "PdfRegionSelection".
++ */
++export interface PdfRegionSelection {
++  kind: Kind1;
++  page: Page1;
++  rect: Rect;
++}
++/**
+  * This interface was referenced by `TurnProtocolDocument`'s JSON-Schema
+  * via the `definition` "LLMSelection".
+@@ -415,5 +467,5 @@
+ export interface NoteGeneration {
+   block_id: BlockId;
+-  kind?: Kind;
++  kind?: Kind2;
+ }
+ /**
+@@ -440,5 +492,5 @@
+ export interface ReadingViewport {
+   locator?: Locator;
+-  selection?: Selection;
++  selection?: Selection1;
+   time_seconds?: TimeSeconds;
+ }
+@@ -704,2 +756,14 @@
+   updated_at?: UpdatedAt2;
+ }
++/**
++ * 按本轮已挂载的单份资料收窄范围，不能授予访问权限。
++ *
++ * This interface was referenced by `TurnProtocolDocument`'s JSON-Schema
++ * via the `definition` "KnowledgeDocumentScope".
++ */
++export interface KnowledgeDocumentScope {
++  kb_name: KbName;
++  selection?: Selection;
++  source_hash: SourceHash;
++  source_path: SourcePath;
++}
+diff --git a/web/contracts/schema/openapi.json b/web/contracts/schema/openapi.json
+--- a/web/contracts/schema/openapi.json
++++ b/web/contracts/schema/openapi.json
+@@ -1026,4 +1026,5 @@
+         "properties": {
+           "file": {
++            "contentMediaType": "application/octet-stream",
+             "format": "binary",
+             "title": "File",
+@@ -1047,4 +1048,5 @@
+             "default": [],
+             "items": {
++              "contentMediaType": "application/octet-stream",
+               "format": "binary",
+               "type": "string"
+@@ -1105,4 +1107,5 @@
+         "properties": {
+           "file": {
++            "contentMediaType": "application/octet-stream",
+             "format": "binary",
+             "title": "File",
+@@ -1119,4 +1122,5 @@
+         "properties": {
+           "file": {
++            "contentMediaType": "application/octet-stream",
+             "format": "binary",
+             "title": "File",
+@@ -1142,4 +1146,5 @@
+         "properties": {
+           "file": {
++            "contentMediaType": "application/octet-stream",
+             "format": "binary",
+             "title": "File",
+@@ -1156,4 +1161,5 @@
+         "properties": {
+           "file": {
++            "contentMediaType": "application/octet-stream",
+             "description": "Raw file bytes",
+             "format": "binary",
+@@ -1184,4 +1190,5 @@
+             "anyOf": [
+               {
++                "contentMediaType": "application/octet-stream",
+                 "format": "binary",
+                 "type": "string"
+@@ -1200,4 +1207,5 @@
+         "properties": {
+           "file": {
++            "contentMediaType": "application/octet-stream",
+             "format": "binary",
+             "title": "File",
+@@ -1235,4 +1243,5 @@
+         "properties": {
+           "file": {
++            "contentMediaType": "application/octet-stream",
+             "format": "binary",
+             "title": "File",
+@@ -1260,4 +1269,5 @@
+         "properties": {
+           "file": {
++            "contentMediaType": "application/octet-stream",
+             "format": "binary",
+             "title": "File",
+@@ -1279,4 +1289,5 @@
+           "files": {
+             "items": {
++              "contentMediaType": "application/octet-stream",
+               "format": "binary",
+               "type": "string"
+@@ -1318,4 +1329,5 @@
+         "properties": {
+           "file": {
++            "contentMediaType": "application/octet-stream",
+             "format": "binary",
+             "title": "File",
+@@ -1332,4 +1344,5 @@
+         "properties": {
+           "file": {
++            "contentMediaType": "application/octet-stream",
+             "format": "binary",
+             "title": "File",
+@@ -1558,4 +1571,221 @@
+         "type": "object"
+       },
++      "BudgetGroup": {
++        "properties": {
++          "calls": {
++            "title": "Calls",
++            "type": "integer"
++          },
++          "input_tokens": {
++            "title": "Input Tokens",
++            "type": "integer"
++          },
++          "name": {
++            "title": "Name",
++            "type": "string"
++          },
++          "output_tokens": {
++            "title": "Output Tokens",
++            "type": "integer"
++          },
++          "reserved_cny": {
++            "title": "Reserved Cny",
++            "type": "number"
++          },
++          "spent_cny": {
++            "title": "Spent Cny",
++            "type": "number"
++          }
++        },
++        "required": [
++          "input_tokens",
++          "output_tokens",
++          "spent_cny",
++          "reserved_cny",
++          "name",
++          "calls"
++        ],
++        "title": "BudgetGroup",
++        "type": "object"
++      },
++      "BudgetLimitUpdate": {
++        "additionalProperties": false,
++        "properties": {
++          "limit_cny": {
++            "maximum": 200.0,
++            "minimum": 100.0,
++            "title": "Limit Cny",
++            "type": "number"
++          }
++        },
++        "required": [
++          "limit_cny"
++        ],
++        "title": "BudgetLimitUpdate",
++        "type": "object"
++      },
++      "BudgetRecord": {
++        "properties": {
++          "cached_tokens": {
++            "title": "Cached Tokens",
++            "type": "integer"
++          },
++          "feature": {
++            "title": "Feature",
++            "type": "string"
++          },
++          "input_tokens": {
++            "title": "Input Tokens",
++            "type": "integer"
++          },
++          "model": {
++            "title": "Model",
++            "type": "string"
++          },
++          "output_tokens": {
++            "title": "Output Tokens",
++            "type": "integer"
++          },
++          "provider": {
++            "title": "Provider",
++            "type": "string"
++          },
++          "reserved_cny": {
++            "title": "Reserved Cny",
++            "type": "number"
++          },
++          "spent_cny": {
++            "title": "Spent Cny",
++            "type": "number"
++          },
++          "started_at": {
++            "title": "Started At",
++            "type": "string"
++          },
++          "status": {
++            "enum": [
++              "reserved",
++              "success",
++              "estimated",
++              "failed",
++              "uncertain"
++            ],
++            "title": "Status",
++            "type": "string"
++          }
++        },
++        "required": [
++          "input_tokens",
++          "output_tokens",
++          "spent_cny",
++          "reserved_cny",
++          "started_at",
++          "provider",
++          "model",
++          "feature",
++          "status",
++          "cached_tokens"
++        ],
++        "title": "BudgetRecord",
++        "type": "object"
++      },
++      "BudgetSummary": {
++        "properties": {
++          "by_day": {
++            "items": {
++              "$ref": "#/components/schemas/BudgetGroup"
++            },
++            "title": "By Day",
++            "type": "array"
++          },
++          "by_feature": {
++            "items": {
++              "$ref": "#/components/schemas/BudgetGroup"
++            },
++            "title": "By Feature",
++            "type": "array"
++          },
++          "by_model": {
++            "items": {
++              "$ref": "#/components/schemas/BudgetGroup"
++            },
++            "title": "By Model",
++            "type": "array"
++          },
++          "by_provider": {
++            "items": {
++              "$ref": "#/components/schemas/BudgetGroup"
++            },
++            "title": "By Provider",
++            "type": "array"
++          },
++          "current_month": {
++            "title": "Current Month",
++            "type": "string"
++          },
++          "exhausted": {
++            "title": "Exhausted",
++            "type": "boolean"
++          },
++          "limit_cny": {
++            "title": "Limit Cny",
++            "type": "number"
++          },
++          "month": {
++            "title": "Month",
++            "type": "string"
++          },
++          "page": {
++            "title": "Page",
++            "type": "integer"
++          },
++          "records": {
++            "items": {
++              "$ref": "#/components/schemas/BudgetRecord"
++            },
++            "title": "Records",
++            "type": "array"
++          },
++          "remaining_cny": {
++            "title": "Remaining Cny",
++            "type": "number"
++          },
++          "reserved_cny": {
++            "title": "Reserved Cny",
++            "type": "number"
++          },
++          "spent_cny": {
++            "title": "Spent Cny",
++            "type": "number"
++          },
++          "total_calls": {
++            "title": "Total Calls",
++            "type": "integer"
++          },
++          "warning": {
++            "title": "Warning",
++            "type": "boolean"
++          }
++        },
++        "required": [
++          "month",
++          "current_month",
++          "limit_cny",
++          "spent_cny",
++          "reserved_cny",
++          "remaining_cny",
++          "warning",
++          "exhausted",
++          "total_calls",
++          "page",
++          "by_model",
++          "by_provider",
++          "by_day",
++          "by_feature",
++          "records"
++        ],
++        "title": "BudgetSummary",
++        "type": "object"
++      },
+       "BuiltinToolPayload": {
+         "properties": {
+@@ -3979,4 +4209,16 @@
+               }
+             ]
++          },
++          "study_group": {
++            "anyOf": [
++              {
++                "pattern": "^(math|408|english|politics|other)$",
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Study Group"
+           }
+         },
+@@ -4310,4 +4552,180 @@
+         ],
+         "title": "DeviceLoginRequest",
++        "type": "object"
++      },
++      "DiagnosticCommand": {
++        "additionalProperties": false,
++        "properties": {
++          "action": {
++            "enum": [
++              "start",
++              "answer",
++              "hint",
++              "edges",
++              "note",
++              "dispute"
++            ],
++            "title": "Action",
++            "type": "string"
++          },
++          "answer": {
++            "anyOf": [
++              {
++                "maxLength": 180,
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Answer"
++          },
++          "edges": {
++            "anyOf": [
++              {
++                "items": {
++                  "maxItems": 2,
++                  "minItems": 2,
++                  "prefixItems": [
++                    {
++                      "type": "string"
++                    },
++                    {
++                      "type": "string"
++                    }
++                  ],
++                  "type": "array"
++                },
++                "maxItems": 32,
++                "type": "array"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Edges"
++          },
++          "entry_id": {
++            "anyOf": [
++              {
++                "maximum": 9.223372036854776e+18,
++                "minimum": 1.0,
++                "type": "integer"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Entry Id"
++          },
++          "independent": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Independent"
++          },
++          "lesson": {
++            "anyOf": [
++              {
++                "maxLength": 32,
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Lesson"
++          },
++          "note": {
++            "anyOf": [
++              {
++                "maxLength": 2000,
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Note"
++          },
++          "previous_edges": {
++            "anyOf": [
++              {
++                "items": {
++                  "maxItems": 2,
++                  "minItems": 2,
++                  "prefixItems": [
++                    {
++                      "type": "string"
++                    },
++                    {
++                      "type": "string"
++                    }
++                  ],
++                  "type": "array"
++                },
++                "maxItems": 32,
++                "type": "array"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Previous Edges"
++          },
++          "reason": {
++            "anyOf": [
++              {
++                "maxLength": 500,
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Reason"
++          },
++          "request_id": {
++            "maxLength": 100,
++            "minLength": 1,
++            "pattern": "^[a-zA-Z0-9_-]+$",
++            "title": "Request Id",
++            "type": "string"
++          },
++          "revision": {
++            "anyOf": [
++              {
++                "minimum": 0.0,
++                "type": "integer"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Revision"
++          },
++          "run_id": {
++            "anyOf": [
++              {
++                "pattern": "^[0-9a-f]{32}$",
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Run Id"
++          }
++        },
++        "required": [
++          "action",
++          "request_id"
++        ],
++        "title": "DiagnosticCommand",
+         "type": "object"
+       },
+@@ -4906,4 +5324,16 @@
+             "title": "Is Correct"
+           },
++          "request_id": {
++            "anyOf": [
++              {
++                "pattern": "^[a-zA-Z0-9_-]{1,96}$",
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Request Id"
++          },
+           "resolved": {
+             "anyOf": [
+@@ -6396,4 +6826,45 @@
+         ],
+         "title": "KnowledgeBaseInfo",
++        "type": "object"
++      },
++      "KnowledgeDocumentScope": {
++        "additionalProperties": false,
++        "description": "按本轮已挂载的单份资料收窄范围，不能授予访问权限。",
++        "properties": {
++          "kb_name": {
++            "maxLength": 512,
++            "minLength": 1,
++            "title": "Kb Name",
++            "type": "string"
++          },
++          "selection": {
++            "anyOf": [
++              {
++                "$ref": "#/components/schemas/PdfTextSelection"
++              },
++              {
++                "$ref": "#/components/schemas/PdfRegionSelection"
++              }
++            ],
++            "title": "Selection"
++          },
++          "source_hash": {
++            "pattern": "^[a-f0-9]{64}$",
++            "title": "Source Hash",
++            "type": "string"
++          },
++          "source_path": {
++            "maxLength": 1024,
++            "minLength": 1,
++            "title": "Source Path",
++            "type": "string"
++          }
++        },
++        "required": [
++          "kb_name",
++          "source_path",
++          "source_hash"
++        ],
++        "title": "KnowledgeDocumentScope",
+         "type": "object"
+       },
+@@ -8625,4 +9096,111 @@
+         "type": "object"
+       },
++      "NotebookAnswerItem": {
++        "properties": {
++          "hints_used": {
++            "anyOf": [
++              {
++                "type": "integer"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Hints Used"
++          },
++          "history_id": {
++            "title": "History Id",
++            "type": "integer"
++          },
++          "image_count": {
++            "title": "Image Count",
++            "type": "integer"
++          },
++          "independent": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Independent"
++          },
++          "legacy": {
++            "title": "Legacy",
++            "type": "boolean"
++          },
++          "question": {
++            "title": "Question",
++            "type": "string"
++          },
++          "recorded_at": {
++            "title": "Recorded At",
++            "type": "string"
++          },
++          "response_time": {
++            "anyOf": [
++              {
++                "type": "number"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Response Time"
++          },
++          "result": {
++            "enum": [
++              "correct",
++              "incorrect",
++              "partial",
++              "ungraded",
++              "voided"
++            ],
++            "title": "Result",
++            "type": "string"
++          },
++          "user_answer": {
++            "title": "User Answer",
++            "type": "string"
++          }
++        },
++        "required": [
++          "history_id",
++          "recorded_at",
++          "question",
++          "user_answer",
++          "image_count",
++          "result",
++          "hints_used",
++          "response_time",
++          "independent",
++          "legacy"
++        ],
++        "title": "NotebookAnswerItem",
++        "type": "object"
++      },
++      "NotebookAnswerList": {
++        "properties": {
++          "items": {
++            "items": {
++              "$ref": "#/components/schemas/NotebookAnswerItem"
++            },
++            "title": "Items",
++            "type": "array"
++          },
++          "total": {
++            "title": "Total",
++            "type": "integer"
++          }
++        },
++        "required": [
++          "items",
++          "total"
++        ],
++        "title": "NotebookAnswerList",
++        "type": "object"
++      },
+       "NotebookCaptureRequest": {
+         "properties": {
+@@ -8755,4 +9333,15 @@
+             "type": "integer"
+           },
++          "independent": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Independent"
++          },
+           "is_correct": {
+             "default": false,
+@@ -8839,4 +9428,15 @@
+             "title": "Question Type",
+             "type": "string"
++          },
++          "request_id": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Request Id"
+           },
+           "resolved": {
+@@ -9370,4 +9970,445 @@
+         "type": "object"
+       },
++      "PaperComposition": {
++        "additionalProperties": false,
++        "properties": {
++          "applied": {
++            "maximum": 15.0,
++            "minimum": 0.0,
++            "title": "Applied",
++            "type": "integer"
++          },
++          "basic": {
++            "maximum": 40.0,
++            "minimum": 0.0,
++            "title": "Basic",
++            "type": "integer"
++          },
++          "difficulty": {
++            "default": "standard",
++            "enum": [
++              "basic",
++              "standard",
++              "challenge"
++            ],
++            "title": "Difficulty",
++            "type": "string"
++          },
++          "edition": {
++            "default": 1,
++            "maximum": 999.0,
++            "minimum": 1.0,
++            "title": "Edition",
++            "type": "integer"
++          },
++          "focus": {
++            "enum": [
++              "fullmath",
++              "adaptive",
++              "full408",
++              "mixed",
++              "paging",
++              "arq",
++              "integral"
++            ],
++            "title": "Focus",
++            "type": "string"
++          },
++          "include_sections": {
++            "default": false,
++            "title": "Include Sections",
++            "type": "boolean"
++          },
++          "prefer_questions": {
++            "default": false,
++            "title": "Prefer Questions",
++            "type": "boolean"
++          },
++          "subject": {
++            "enum": [
++              "408",
++              "math1",
++              "math2"
++            ],
++            "title": "Subject",
++            "type": "string"
++          },
++          "year": {
++            "maximum": 2100.0,
++            "minimum": 1980.0,
++            "title": "Year",
++            "type": "integer"
++          }
++        },
++        "required": [
++          "subject",
++          "year",
++          "focus",
++          "basic",
++          "applied"
++        ],
++        "title": "PaperComposition",
++        "type": "object"
++      },
++      "PaperDraft": {
++        "additionalProperties": false,
++        "properties": {
++          "edition": {
++            "default": 1,
++            "maximum": 999.0,
++            "minimum": 1.0,
++            "title": "Edition",
++            "type": "integer"
++          },
++          "id": {
++            "anyOf": [
++              {
++                "pattern": "^[0-9a-f]{32}$",
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Id"
++          },
++          "items": {
++            "items": {
++              "$ref": "#/components/schemas/PaperItem"
++            },
++            "maxItems": 200,
++            "minItems": 1,
++            "title": "Items",
++            "type": "array"
++          },
++          "mode": {
++            "enum": [
++              "real",
++              "sample"
++            ],
++            "title": "Mode",
++            "type": "string"
++          },
++          "revision": {
++            "anyOf": [
++              {
++                "minimum": 1.0,
++                "type": "integer"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Revision"
++          },
++          "structure": {
++            "maxLength": 60,
++            "minLength": 1,
++            "title": "Structure",
++            "type": "string"
++          },
++          "subject": {
++            "enum": [
++              "408",
++              "math1",
++              "math2"
++            ],
++            "title": "Subject",
++            "type": "string"
++          },
++          "title": {
++            "maxLength": 120,
++            "minLength": 1,
++            "title": "Title",
++            "type": "string"
++          },
++          "year": {
++            "maximum": 2100.0,
++            "minimum": 1980.0,
++            "title": "Year",
++            "type": "integer"
++          }
++        },
++        "required": [
++          "subject",
++          "year",
++          "mode",
++          "title",
++          "structure",
++          "items"
++        ],
++        "title": "PaperDraft",
++        "type": "object"
++      },
++      "PaperItem": {
++        "additionalProperties": false,
++        "properties": {
++          "answer": {
++            "default": "",
++            "maxLength": 6000,
++            "title": "Answer",
++            "type": "string"
++          },
++          "chapter": {
++            "maxLength": 80,
++            "minLength": 1,
++            "title": "Chapter",
++            "type": "string"
++          },
++          "explanation": {
++            "default": "",
++            "maxLength": 6000,
++            "title": "Explanation",
++            "type": "string"
++          },
++          "kind": {
++            "maxLength": 80,
++            "minLength": 1,
++            "title": "Kind",
++            "type": "string"
++          },
++          "number": {
++            "maxLength": 20,
++            "minLength": 1,
++            "title": "Number",
++            "type": "string"
++          },
++          "page": {
++            "maximum": 9999.0,
++            "minimum": 1.0,
++            "title": "Page",
++            "type": "integer"
++          },
++          "points": {
++            "exclusiveMinimum": 0.0,
++            "maximum": 150.0,
++            "multipleOf": 0.5,
++            "title": "Points",
++            "type": "number"
++          },
++          "question": {
++            "maxLength": 6000,
++            "minLength": 1,
++            "title": "Question",
++            "type": "string"
++          },
++          "topic": {
++            "maxLength": 80,
++            "minLength": 1,
++            "title": "Topic",
++            "type": "string"
++          }
++        },
++        "required": [
++          "number",
++          "kind",
++          "points",
++          "chapter",
++          "topic",
++          "question",
++          "page"
++        ],
++        "title": "PaperItem",
++        "type": "object"
++      },
++      "PaperPlan": {
++        "additionalProperties": false,
++        "properties": {
++          "k": {
++            "maximum": 30.0,
++            "minimum": 1.0,
++            "title": "K",
++            "type": "integer"
++          },
++          "mode": {
++            "enum": [
++              "real",
++              "sample"
++            ],
++            "title": "Mode",
++            "type": "string"
++          },
++          "structure": {
++            "maxLength": 60,
++            "minLength": 1,
++            "title": "Structure",
++            "type": "string"
++          },
++          "subject": {
++            "enum": [
++              "408",
++              "math1",
++              "math2"
++            ],
++            "title": "Subject",
++            "type": "string"
++          },
++          "year": {
++            "maximum": 2100.0,
++            "minimum": 1980.0,
++            "title": "Year",
++            "type": "integer"
++          }
++        },
++        "required": [
++          "subject",
++          "mode",
++          "structure",
++          "year",
++          "k"
++        ],
++        "title": "PaperPlan",
++        "type": "object"
++      },
++      "PaperRemedy": {
++        "additionalProperties": false,
++        "properties": {
++          "attempt_id": {
++            "pattern": "^[a-zA-Z0-9_-]{1,48}$",
++            "title": "Attempt Id",
++            "type": "string"
++          },
++          "index": {
++            "exclusiveMaximum": 200.0,
++            "minimum": 0.0,
++            "title": "Index",
++            "type": "integer"
++          },
++          "lesson": {
++            "enum": [
++              "paging",
++              "arq",
++              "integral"
++            ],
++            "title": "Lesson",
++            "type": "string"
++          },
++          "revision": {
++            "minimum": 1.0,
++            "title": "Revision",
++            "type": "integer"
++          }
++        },
++        "required": [
++          "revision",
++          "attempt_id",
++          "index",
++          "lesson"
++        ],
++        "title": "PaperRemedy",
++        "type": "object"
++      },
++      "PaperScore": {
++        "additionalProperties": false,
++        "properties": {
++          "attempt_id": {
++            "pattern": "^[a-zA-Z0-9_-]{1,48}$",
++            "title": "Attempt Id",
++            "type": "string"
++          },
++          "revision": {
++            "minimum": 1.0,
++            "title": "Revision",
++            "type": "integer"
++          },
++          "scores": {
++            "items": {
++              "anyOf": [
++                {
++                  "maximum": 150.0,
++                  "minimum": 0.0,
++                  "multipleOf": 0.5,
++                  "type": "number"
++                },
++                {
++                  "type": "null"
++                }
++              ]
++            },
++            "maxItems": 200,
++            "minItems": 1,
++            "title": "Scores",
++            "type": "array"
++          }
++        },
++        "required": [
++          "revision",
++          "attempt_id",
++          "scores"
++        ],
++        "title": "PaperScore",
++        "type": "object"
++      },
++      "PaperSeal": {
++        "additionalProperties": false,
++        "properties": {
++          "edition": {
++            "default": 1,
++            "maximum": 999.0,
++            "minimum": 1.0,
++            "title": "Edition",
++            "type": "integer"
++          },
++          "id": {
++            "anyOf": [
++              {
++                "pattern": "^[0-9a-f]{32}$",
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Id"
++          },
++          "mode": {
++            "enum": [
++              "real",
++              "sample"
++            ],
++            "title": "Mode",
++            "type": "string"
++          },
++          "revision": {
++            "anyOf": [
++              {
++                "minimum": 1.0,
++                "type": "integer"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Revision"
++          },
++          "sealed": {
++            "title": "Sealed",
++            "type": "boolean"
++          },
++          "subject": {
++            "enum": [
++              "408",
++              "math1",
++              "math2"
++            ],
++            "title": "Subject",
++            "type": "string"
++          },
++          "year": {
++            "maximum": 2100.0,
++            "minimum": 1980.0,
++            "title": "Year",
++            "type": "integer"
++          }
++        },
++        "required": [
++          "subject",
++          "year",
++          "mode",
++          "sealed"
++        ],
++        "title": "PaperSeal",
++        "type": "object"
++      },
+       "PartnerGroupMessageRequest": {
+         "properties": {
+@@ -9598,4 +10639,205 @@
+         "type": "object"
+       },
++      "PdfIntegralRequest": {
++        "additionalProperties": false,
++        "properties": {
++          "page": {
++            "minimum": 1.0,
++            "title": "Page",
++            "type": "integer"
++          },
++          "parameters": {
++            "anyOf": [
++              {
++                "$ref": "#/components/schemas/PowerBounds"
++              },
++              {
++                "type": "null"
++              }
++            ]
++          },
++          "selection": {
++            "anyOf": [
++              {
++                "$ref": "#/components/schemas/PdfTextSelection"
++              },
++              {
++                "type": "null"
++              }
++            ]
++          },
++          "source_hash": {
++            "pattern": "^[0-9a-f]{64}$",
++            "title": "Source Hash",
++            "type": "string"
++          },
++          "source_path": {
++            "maxLength": 1024,
++            "minLength": 1,
++            "title": "Source Path",
++            "type": "string"
++          }
++        },
++        "required": [
++          "source_path",
++          "source_hash",
++          "page"
++        ],
++        "title": "PdfIntegralRequest",
++        "type": "object"
++      },
++      "PdfLocalCorrection": {
++        "additionalProperties": false,
++        "properties": {
++          "page": {
++            "minimum": 1.0,
++            "title": "Page",
++            "type": "integer"
++          },
++          "revision": {
++            "maxLength": 64,
++            "minLength": 1,
++            "title": "Revision",
++            "type": "string"
++          },
++          "source_hash": {
++            "pattern": "^[0-9a-f]{64}$",
++            "title": "Source Hash",
++            "type": "string"
++          },
++          "source_path": {
++            "maxLength": 1024,
++            "minLength": 1,
++            "title": "Source Path",
++            "type": "string"
++          },
++          "text": {
++            "anyOf": [
++              {
++                "maxLength": 20000,
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Text"
++          }
++        },
++        "required": [
++          "source_path",
++          "source_hash",
++          "page",
++          "revision",
++          "text"
++        ],
++        "title": "PdfLocalCorrection",
++        "type": "object"
++      },
++      "PdfLocalSearch": {
++        "additionalProperties": false,
++        "properties": {
++          "pages": {
++            "description": "从 1 开始的 PDF 物理页码。省略时搜索全文，空列表不检索任何页。",
++            "items": {
++              "minimum": 1.0,
++              "type": "integer"
++            },
++            "maxItems": 10000,
++            "title": "Pages",
++            "type": "array"
++          },
++          "query": {
++            "maxLength": 128,
++            "minLength": 1,
++            "title": "Query",
++            "type": "string"
++          },
++          "source_hash": {
++            "pattern": "^[0-9a-f]{64}$",
++            "title": "Source Hash",
++            "type": "string"
++          },
++          "source_path": {
++            "maxLength": 1024,
++            "minLength": 1,
++            "title": "Source Path",
++            "type": "string"
++          }
++        },
++        "required": [
++          "source_path",
++          "source_hash",
++          "query"
++        ],
++        "title": "PdfLocalSearch",
++        "type": "object"
++      },
++      "PdfRegionSelection": {
++        "additionalProperties": false,
++        "description": "裁剪坐标相对原页左上角归一化，实际像素由服务端读取。",
++        "properties": {
++          "kind": {
++            "const": "region",
++            "title": "Kind",
++            "type": "string"
++          },
++          "page": {
++            "minimum": 1,
++            "title": "Page",
++            "type": "integer"
++          },
++          "rect": {
++            "items": {
++              "type": "number"
++            },
++            "maxItems": 4,
++            "minItems": 4,
++            "title": "Rect",
++            "type": "array"
++          }
++        },
++        "required": [
++          "kind",
++          "page",
++          "rect"
++        ],
++        "title": "PdfRegionSelection",
++        "type": "object"
++      },
++      "PdfTextSelection": {
++        "additionalProperties": false,
++        "description": "原文按行拼接，使用 Unicode 码点的左闭右开区间。",
++        "properties": {
++          "end": {
++            "minimum": 1,
++            "title": "End",
++            "type": "integer"
++          },
++          "kind": {
++            "const": "text",
++            "title": "Kind",
++            "type": "string"
++          },
++          "page": {
++            "minimum": 1,
++            "title": "Page",
++            "type": "integer"
++          },
++          "start": {
++            "minimum": 0,
++            "title": "Start",
++            "type": "integer"
++          }
++        },
++        "required": [
++          "kind",
++          "page",
++          "start",
++          "end"
++        ],
++        "title": "PdfTextSelection",
++        "type": "object"
++      },
+       "PositionInfo": {
+         "properties": {
+@@ -9659,4 +10901,34 @@
+         ],
+         "title": "PositionPayload",
++        "type": "object"
++      },
++      "PowerBounds": {
++        "additionalProperties": false,
++        "properties": {
++          "lower": {
++            "maxLength": 10,
++            "pattern": "^[+-]?(?:[0-9]{1,3}(?:\\.[0-9]{0,4})?|\\.[0-9]{1,4})$",
++            "title": "Lower",
++            "type": "string"
++          },
++          "power": {
++            "maximum": 6.0,
++            "minimum": 1.0,
++            "title": "Power",
++            "type": "integer"
++          },
++          "upper": {
++            "maxLength": 10,
++            "pattern": "^[+-]?(?:[0-9]{1,3}(?:\\.[0-9]{0,4})?|\\.[0-9]{1,4})$",
++            "title": "Upper",
++            "type": "string"
++          }
++        },
++        "required": [
++          "lower",
++          "upper",
++          "power"
++        ],
++        "title": "PowerBounds",
+         "type": "object"
+       },
+@@ -10200,4 +11472,94 @@
+         "type": "object"
+       },
++      "QuestionMemoryAction": {
++        "additionalProperties": false,
++        "properties": {
++          "action": {
++            "enum": [
++              "pause",
++              "resume",
++              "resolve",
++              "ignore",
++              "undo",
++              "allow_recall",
++              "disable_recall",
++              "save_memory"
++            ],
++            "title": "Action",
++            "type": "string"
++          },
++          "latest_id": {
++            "anyOf": [
++              {
++                "maximum": 9.223372036854776e+18,
++                "minimum": 1.0,
++                "type": "integer"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Latest Id"
++          },
++          "markdown": {
++            "anyOf": [
++              {
++                "maxLength": 3000,
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Markdown"
++          },
++          "revision": {
++            "anyOf": [
++              {
++                "pattern": "^[0-9a-f]{64}$",
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Revision"
++          },
++          "subject": {
++            "anyOf": [
++              {
++                "enum": [
++                  "408",
++                  "math",
++                  "other"
++                ],
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Subject"
++          },
++          "topic": {
++            "anyOf": [
++              {
++                "maxLength": 32,
++                "minLength": 1,
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Topic"
++          }
++        },
++        "required": [
++          "action"
++        ],
++        "title": "QuestionMemoryAction",
++        "type": "object"
++      },
+       "QuizAnswerItem": {
+         "properties": {
+@@ -10424,4 +11786,9 @@
+             "title": "Answers",
+             "type": "array"
++          },
++          "report_only": {
++            "default": false,
++            "title": "Report Only",
++            "type": "boolean"
+           },
+           "turn_id": {
+@@ -13426,4 +14793,9 @@
+             "title": "Create Target"
+           },
++          "follow_default_llm": {
++            "default": false,
++            "title": "Follow Default Llm",
++            "type": "boolean"
++          },
+           "followup_question_context": {
+             "anyOf": [
+@@ -13445,4 +14817,8 @@
+             "title": "History References",
+             "type": "array"
++          },
++          "kb_document_scope": {
++            "$ref": "#/components/schemas/KnowledgeDocumentScope",
++            "title": "Kb Document Scope"
+           },
+           "knowledge_bases": {
+@@ -13787,4 +15163,15 @@
+             "title": "Superseded Turn Id"
+           },
++          "task_llm_selection": {
++            "anyOf": [
++              {
++                "$ref": "#/components/schemas/LLMSelection"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null
++          },
+           "timed_media_id": {
+             "anyOf": [
+@@ -13824,4 +15211,15 @@
+             "default": null,
+             "title": "Tools"
++          },
++          "turn_llm_selection": {
++            "anyOf": [
++              {
++                "$ref": "#/components/schemas/LLMSelection"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null
+           },
+           "workspace_id": {
+@@ -15073,4 +16471,17 @@
+               }
+             ]
++          },
++          "study_order": {
++            "anyOf": [
++              {
++                "maximum": 9999.0,
++                "minimum": 0.0,
++                "type": "integer"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Study Order"
+           }
+         },
+@@ -15131,6 +16542,18 @@
+           "hints_used": {
+             "default": 0,
++            "minimum": 0.0,
+             "title": "Hints Used",
+             "type": "integer"
++          },
++          "independent": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Independent"
+           },
+           "is_correct": {
+@@ -15212,7 +16635,20 @@
+             "type": "string"
+           },
++          "request_id": {
++            "anyOf": [
++              {
++                "pattern": "^[a-zA-Z0-9_-]{1,96}$",
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Request Id"
++          },
+           "response_time": {
+             "anyOf": [
+               {
++                "minimum": 0.0,
+                 "type": "number"
+               },
+@@ -23779,5 +25215,5 @@
+     "/api/dashboard/suggestions": {
+       "get": {
+-        "description": "The three starting points for the home composer.\n\nReturns immediately, even when the set is stale — regeneration happens\nbehind the response. An empty ``suggestions`` list means there is nothing\nin memory to ground a suggestion in, and the client renders nothing.\n\nNo language parameter: the output language is the learner's own\nmodel-output setting, resolved server-side. See\n:mod:`deeptutor.services.suggestions`.",
++        "description": "仅显示当前语言的缓存建议和手动刷新进度。打开首页不会调用模型。",
+         "operationId": "get_starter_suggestions_api_dashboard_suggestions_get",
+         "parameters": [
+@@ -23843,5 +25279,5 @@
+     "/api/dashboard/suggestions/refresh": {
+       "post": {
+-        "description": "Generate a new set now. Backs the reroll control.\n\nSynchronous, unlike the read: a human clicked and is waiting for a\ndifferent set.",
++        "description": "用户主动请求后才读取学习记录并生成新建议。",
+         "operationId": "refresh_starter_suggestions_api_dashboard_suggestions_refresh_post",
+         "parameters": [
+@@ -29928,4 +31364,90 @@
+       }
+     },
++    "/api/knowledge-bases/{kb_name}/document-scope": {
++      "get": {
++        "description": "返回单份已索引 PDF 的版本，供本轮聊天限定范围。选择文件不授予外发权限。",
++        "operationId": "get_kb_document_scope_api_knowledge_bases__kb_name__document_scope_get",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "kb_name",
++            "required": true,
++            "schema": {
++              "title": "Kb Name",
++              "type": "string"
++            }
++          },
++          {
++            "in": "query",
++            "name": "source_path",
++            "required": true,
++            "schema": {
++              "maxLength": 1024,
++              "minLength": 1,
++              "title": "Source Path",
++              "type": "string"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/KnowledgeDocumentScope"
++                }
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Get Kb Document Scope",
++        "tags": [
++          "knowledge-bases"
++        ]
++      }
++    },
+     "/api/knowledge-bases/{kb_name}/file-preview-text/{filename}": {
+       "get": {
+@@ -30168,5 +31690,5 @@
+     "/api/knowledge-bases/{kb_name}/files/{filename}": {
+       "delete": {
+-        "description": "Remove a single raw document from a knowledge base.\n\nUnlike deleting the whole KB, this works while the KB is in an *error*\nstate — that is the point: a file that failed to parse (e.g. one that\nexceeds the cloud parser's page limit) can be dropped without deleting and\nrebuilding everything. Connected (read-only) and legacy KBs are still\nrejected. Vectors are not pruned here; ``was_indexed`` tells the caller\nwhether a re-index is needed to purge the file from retrieval.",
++        "description": "Remove a single raw document from a knowledge base.\n\nUnlike deleting the whole KB, this works while the KB is in an *error*\nstate — that is the point: a file that failed to parse (e.g. one that\nexceeds the cloud parser's page limit) can be dropped without deleting and\nrebuilding everything. Connected (read-only) and legacy KBs are still\nrejected. LlamaIndex 用已有向量发布新活动版本，保留历史快照。\n若无法安全清理，则明确返回 deferred，失效页仍由检索层过滤。",
+         "operationId": "delete_kb_file_api_knowledge_bases__kb_name__files__filename__delete",
+         "parameters": [
+@@ -30267,4 +31789,20 @@
+               "title": "Filename",
+               "type": "string"
++            }
++          },
++          {
++            "in": "query",
++            "name": "source_hash",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Source Hash"
+             }
+           },
+@@ -31316,4 +32854,434 @@
+       }
+     },
++    "/api/knowledge-bases/{kb_name}/pdf-integral": {
++      "post": {
++        "operationId": "kb_pdf_integral_api_knowledge_bases__kb_name__pdf_integral_post",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "kb_name",
++            "required": true,
++            "schema": {
++              "title": "Kb Name",
++              "type": "string"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/PdfIntegralRequest"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Kb Pdf Integral",
++        "tags": [
++          "knowledge-bases"
++        ]
++      }
++    },
++    "/api/knowledge-bases/{kb_name}/pdf-local-search": {
++      "post": {
++        "operationId": "kb_pdf_local_search_api_knowledge_bases__kb_name__pdf_local_search_post",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "kb_name",
++            "required": true,
++            "schema": {
++              "title": "Kb Name",
++              "type": "string"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/PdfLocalSearch"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Kb Pdf Local Search",
++        "tags": [
++          "knowledge-bases"
++        ]
++      }
++    },
++    "/api/knowledge-bases/{kb_name}/pdf-local-text": {
++      "get": {
++        "operationId": "kb_pdf_local_text_api_knowledge_bases__kb_name__pdf_local_text_get",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "kb_name",
++            "required": true,
++            "schema": {
++              "title": "Kb Name",
++              "type": "string"
++            }
++          },
++          {
++            "in": "query",
++            "name": "source_path",
++            "required": true,
++            "schema": {
++              "maxLength": 1024,
++              "minLength": 1,
++              "title": "Source Path",
++              "type": "string"
++            }
++          },
++          {
++            "in": "query",
++            "name": "source_hash",
++            "required": true,
++            "schema": {
++              "pattern": "^[0-9a-f]{64}$",
++              "title": "Source Hash",
++              "type": "string"
++            }
++          },
++          {
++            "in": "query",
++            "name": "page",
++            "required": true,
++            "schema": {
++              "minimum": 1,
++              "title": "Page",
++              "type": "integer"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Kb Pdf Local Text",
++        "tags": [
++          "knowledge-bases"
++        ]
++      },
++      "post": {
++        "operationId": "kb_edit_pdf_local_text_api_knowledge_bases__kb_name__pdf_local_text_post",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "kb_name",
++            "required": true,
++            "schema": {
++              "title": "Kb Name",
++              "type": "string"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/PdfLocalCorrection"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Kb Edit Pdf Local Text",
++        "tags": [
++          "knowledge-bases"
++        ]
++      }
++    },
++    "/api/knowledge-bases/{kb_name}/pdf-quality": {
++      "get": {
++        "operationId": "kb_pdf_quality_api_knowledge_bases__kb_name__pdf_quality_get",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "kb_name",
++            "required": true,
++            "schema": {
++              "title": "Kb Name",
++              "type": "string"
++            }
++          },
++          {
++            "in": "query",
++            "name": "source_path",
++            "required": true,
++            "schema": {
++              "maxLength": 1024,
++              "minLength": 1,
++              "title": "Source Path",
++              "type": "string"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Kb Pdf Quality",
++        "tags": [
++          "knowledge-bases"
++        ]
++      }
++    },
+     "/api/knowledge-bases/{kb_name}/progress": {
+       "get": {
+@@ -31818,4 +33786,107 @@
+         },
+         "summary": "Kb Source Page",
++        "tags": [
++          "knowledge-bases"
++        ]
++      }
++    },
++    "/api/knowledge-bases/{kb_name}/source-text": {
++      "get": {
++        "operationId": "kb_source_text_api_knowledge_bases__kb_name__source_text_get",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "kb_name",
++            "required": true,
++            "schema": {
++              "title": "Kb Name",
++              "type": "string"
++            }
++          },
++          {
++            "in": "query",
++            "name": "source_path",
++            "required": true,
++            "schema": {
++              "maxLength": 1024,
++              "minLength": 1,
++              "title": "Source Path",
++              "type": "string"
++            }
++          },
++          {
++            "in": "query",
++            "name": "source_hash",
++            "required": true,
++            "schema": {
++              "pattern": "^[0-9a-f]{64}$",
++              "title": "Source Hash",
++              "type": "string"
++            }
++          },
++          {
++            "in": "query",
++            "name": "page",
++            "required": true,
++            "schema": {
++              "minimum": 1,
++              "title": "Page",
++              "type": "integer"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Kb Source Text",
+         "tags": [
+           "knowledge-bases"
+@@ -48897,4 +50968,102 @@
+       }
+     },
++    "/api/question-notebook/entries/{entry_id}/history": {
++      "get": {
++        "operationId": "answer_history_api_question_notebook_entries__entry_id__history_get",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "entry_id",
++            "required": true,
++            "schema": {
++              "title": "Entry Id",
++              "type": "integer"
++            }
++          },
++          {
++            "in": "query",
++            "name": "limit",
++            "required": false,
++            "schema": {
++              "default": 20,
++              "maximum": 100,
++              "minimum": 1,
++              "title": "Limit",
++              "type": "integer"
++            }
++          },
++          {
++            "in": "query",
++            "name": "offset",
++            "required": false,
++            "schema": {
++              "default": 0,
++              "maximum": 2147483647,
++              "minimum": 0,
++              "title": "Offset",
++              "type": "integer"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/NotebookAnswerList"
++                }
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Answer History",
++        "tags": [
++          "question-notebook"
++        ]
++      }
++    },
+     "/api/question-notebook/materials": {
+       "get": {
+@@ -49052,4 +51221,173 @@
+       }
+     },
++    "/api/question-notebook/practice/diagnosis": {
++      "get": {
++        "operationId": "diagnostic_profile_api_question_notebook_practice_diagnosis_get",
++        "parameters": [
++          {
++            "in": "query",
++            "name": "entry_id",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "maximum": 9223372036854775807,
++                  "minimum": 1,
++                  "type": "integer"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Entry Id"
++            }
++          },
++          {
++            "in": "query",
++            "name": "run_id",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "pattern": "^[0-9a-f]{32}$",
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Run Id"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Diagnostic Profile",
++        "tags": [
++          "practice"
++        ]
++      },
++      "post": {
++        "operationId": "diagnostic_action_api_question_notebook_practice_diagnosis_post",
++        "parameters": [
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/DiagnosticCommand"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Diagnostic Action",
++        "tags": [
++          "practice"
++        ]
++      }
++    },
+     "/api/question-notebook/practice/import/commit": {
+       "post": {
+@@ -49275,4 +51613,1305 @@
+       }
+     },
++    "/api/question-notebook/practice/papers": {
++      "get": {
++        "operationId": "paper_catalog_api_question_notebook_practice_papers_get",
++        "parameters": [
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Paper Catalog",
++        "tags": [
++          "practice"
++        ]
++      }
++    },
++    "/api/question-notebook/practice/papers/backtests": {
++      "get": {
++        "operationId": "plans_api_question_notebook_practice_papers_backtests_get",
++        "parameters": [
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Plans",
++        "tags": [
++          "practice"
++        ]
++      }
++    },
++    "/api/question-notebook/practice/papers/backtests/freeze": {
++      "post": {
++        "operationId": "freeze_plan_api_question_notebook_practice_papers_backtests_freeze_post",
++        "parameters": [
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/PaperPlan"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Freeze Plan",
++        "tags": [
++          "practice"
++        ]
++      }
++    },
++    "/api/question-notebook/practice/papers/backtests/{plan_id}/evaluate": {
++      "post": {
++        "operationId": "evaluate_plan_api_question_notebook_practice_papers_backtests__plan_id__evaluate_post",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "plan_id",
++            "required": true,
++            "schema": {
++              "pattern": "^[0-9a-f]{32}$",
++              "title": "Plan Id",
++              "type": "string"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Evaluate Plan",
++        "tags": [
++          "practice"
++        ]
++      }
++    },
++    "/api/question-notebook/practice/papers/compose": {
++      "post": {
++        "operationId": "compose_paper_api_question_notebook_practice_papers_compose_post",
++        "parameters": [
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/PaperComposition"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Compose Paper",
++        "tags": [
++          "practice"
++        ]
++      }
++    },
++    "/api/question-notebook/practice/papers/example": {
++      "get": {
++        "operationId": "paper_example_api_question_notebook_practice_papers_example_get",
++        "parameters": [
++          {
++            "in": "query",
++            "name": "subject",
++            "required": true,
++            "schema": {
++              "enum": [
++                "408",
++                "math1",
++                "math2"
++              ],
++              "title": "Subject",
++              "type": "string"
++            }
++          },
++          {
++            "in": "query",
++            "name": "year",
++            "required": true,
++            "schema": {
++              "maximum": 2100,
++              "minimum": 1980,
++              "title": "Year",
++              "type": "integer"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Paper Example",
++        "tags": [
++          "practice"
++        ]
++      }
++    },
++    "/api/question-notebook/practice/papers/preview": {
++      "post": {
++        "operationId": "preview_file_api_question_notebook_practice_papers_preview_post",
++        "parameters": [
++          {
++            "in": "query",
++            "name": "subject",
++            "required": true,
++            "schema": {
++              "enum": [
++                "408",
++                "math1",
++                "math2"
++              ],
++              "title": "Subject",
++              "type": "string"
++            }
++          },
++          {
++            "in": "query",
++            "name": "year",
++            "required": true,
++            "schema": {
++              "maximum": 2100,
++              "minimum": 1980,
++              "title": "Year",
++              "type": "integer"
++            }
++          },
++          {
++            "in": "query",
++            "name": "mode",
++            "required": true,
++            "schema": {
++              "enum": [
++                "real",
++                "sample"
++              ],
++              "title": "Mode",
++              "type": "string"
++            }
++          },
++          {
++            "in": "query",
++            "name": "edition",
++            "required": false,
++            "schema": {
++              "default": 1,
++              "maximum": 999,
++              "minimum": 1,
++              "title": "Edition",
++              "type": "integer"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Preview File",
++        "tags": [
++          "practice"
++        ]
++      }
++    },
++    "/api/question-notebook/practice/papers/public-408": {
++      "get": {
++        "description": "只读用户选中的那一年，封存校验先于打开本地资源。",
++        "operationId": "public_outline_api_question_notebook_practice_papers_public_408_get",
++        "parameters": [
++          {
++            "in": "query",
++            "name": "year",
++            "required": true,
++            "schema": {
++              "maximum": 2100,
++              "minimum": 1980,
++              "title": "Year",
++              "type": "integer"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Public Outline",
++        "tags": [
++          "practice"
++        ]
++      }
++    },
++    "/api/question-notebook/practice/papers/save": {
++      "post": {
++        "operationId": "save_paper_api_question_notebook_practice_papers_save_post",
++        "parameters": [
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/PaperDraft"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Save Paper",
++        "tags": [
++          "practice"
++        ]
++      }
++    },
++    "/api/question-notebook/practice/papers/seal": {
++      "post": {
++        "operationId": "mark_sealed_api_question_notebook_practice_papers_seal_post",
++        "parameters": [
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/PaperSeal"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Mark Sealed",
++        "tags": [
++          "practice"
++        ]
++      }
++    },
++    "/api/question-notebook/practice/papers/{paper_id}": {
++      "get": {
++        "operationId": "read_paper_api_question_notebook_practice_papers__paper_id__get",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "paper_id",
++            "required": true,
++            "schema": {
++              "pattern": "^[0-9a-f]{32}$",
++              "title": "Paper Id",
++              "type": "string"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Read Paper",
++        "tags": [
++          "practice"
++        ]
++      }
++    },
++    "/api/question-notebook/practice/papers/{paper_id}/print": {
++      "get": {
++        "operationId": "print_paper_api_question_notebook_practice_papers__paper_id__print_get",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "paper_id",
++            "required": true,
++            "schema": {
++              "pattern": "^[0-9a-f]{32}$",
++              "title": "Paper Id",
++              "type": "string"
++            }
++          },
++          {
++            "in": "query",
++            "name": "solutions",
++            "required": false,
++            "schema": {
++              "default": false,
++              "title": "Solutions",
++              "type": "boolean"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Print Paper",
++        "tags": [
++          "practice"
++        ]
++      }
++    },
++    "/api/question-notebook/practice/papers/{paper_id}/remedy": {
++      "post": {
++        "operationId": "open_drill_api_question_notebook_practice_papers__paper_id__remedy_post",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "paper_id",
++            "required": true,
++            "schema": {
++              "pattern": "^[0-9a-f]{32}$",
++              "title": "Paper Id",
++              "type": "string"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/PaperRemedy"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Open Drill",
++        "tags": [
++          "practice"
++        ]
++      }
++    },
++    "/api/question-notebook/practice/papers/{paper_id}/scores": {
++      "get": {
++        "operationId": "read_results_api_question_notebook_practice_papers__paper_id__scores_get",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "paper_id",
++            "required": true,
++            "schema": {
++              "pattern": "^[0-9a-f]{32}$",
++              "title": "Paper Id",
++              "type": "string"
++            }
++          },
++          {
++            "in": "query",
++            "name": "revision",
++            "required": true,
++            "schema": {
++              "minimum": 1,
++              "title": "Revision",
++              "type": "integer"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Read Results",
++        "tags": [
++          "practice"
++        ]
++      },
++      "post": {
++        "operationId": "add_result_api_question_notebook_practice_papers__paper_id__scores_post",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "paper_id",
++            "required": true,
++            "schema": {
++              "pattern": "^[0-9a-f]{32}$",
++              "title": "Paper Id",
++              "type": "string"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/PaperScore"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Add Result",
++        "tags": [
++          "practice"
++        ]
++      }
++    },
++    "/api/question-notebook/practice/question-memory": {
++      "get": {
++        "operationId": "question_memory_profile_api_question_notebook_practice_question_memory_get",
++        "parameters": [
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Question Memory Profile",
++        "tags": [
++          "practice"
++        ],
++        "x-chat-deepseek": true,
++        "x-study-rounds": true
++      },
++      "post": {
++        "operationId": "question_memory_action_api_question_notebook_practice_question_memory_post",
++        "parameters": [
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/QuestionMemoryAction"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Question Memory Action",
++        "tags": [
++          "practice"
++        ]
++      }
++    },
+     "/api/question-notebook/practice/questions/{entry_id}": {
+       "get": {
+@@ -49615,4 +53254,67 @@
+         },
+         "summary": "Queue",
++        "tags": [
++          "practice"
++        ]
++      }
++    },
++    "/api/question-notebook/practice/study-sections": {
++      "get": {
++        "operationId": "study_sections_api_question_notebook_practice_study_sections_get",
++        "parameters": [
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {}
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Study Sections",
+         "tags": [
+           "practice"
+@@ -56320,4 +60022,171 @@
+       }
+     },
++    "/api/settings/budget": {
++      "get": {
++        "operationId": "get_model_budget_api_settings_budget_get",
++        "parameters": [
++          {
++            "in": "query",
++            "name": "month",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "maxLength": 7,
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Month"
++            }
++          },
++          {
++            "in": "query",
++            "name": "page",
++            "required": false,
++            "schema": {
++              "default": 1,
++              "maximum": 10000000,
++              "minimum": 1,
++              "title": "Page",
++              "type": "integer"
++            }
++          },
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/BudgetSummary"
++                }
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Get Model Budget",
++        "tags": [
++          "settings"
++        ]
++      },
++      "put": {
++        "operationId": "update_model_budget_api_settings_budget_put",
++        "parameters": [
++          {
++            "in": "header",
++            "name": "Authorization",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Authorization"
++            }
++          },
++          {
++            "in": "cookie",
++            "name": "dt_token",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                {
++                  "type": "string"
++                },
++                {
++                  "type": "null"
++                }
++              ],
++              "title": "Dt Token"
++            }
++          }
++        ],
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/BudgetLimitUpdate"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/BudgetSummary"
++                }
++              }
++            },
++            "description": "Successful Response"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/HTTPValidationError"
++                }
++              }
++            },
++            "description": "Validation Error"
++          }
++        },
++        "summary": "Update Model Budget",
++        "tags": [
++          "settings"
++        ]
++      }
++    },
+     "/api/settings/catalog": {
+       "get": {
+diff --git a/web/contracts/schema/turn-protocol.json b/web/contracts/schema/turn-protocol.json
+--- a/web/contracts/schema/turn-protocol.json
++++ b/web/contracts/schema/turn-protocol.json
+@@ -217,4 +217,45 @@
+       "type": "object"
+     },
++    "KnowledgeDocumentScope": {
++      "additionalProperties": false,
++      "description": "按本轮已挂载的单份资料收窄范围，不能授予访问权限。",
++      "properties": {
++        "kb_name": {
++          "maxLength": 512,
++          "minLength": 1,
++          "title": "Kb Name",
++          "type": "string"
++        },
++        "selection": {
++          "anyOf": [
++            {
++              "$ref": "#/$defs/PdfTextSelection"
++            },
++            {
++              "$ref": "#/$defs/PdfRegionSelection"
++            }
++          ],
++          "title": "Selection"
++        },
++        "source_hash": {
++          "pattern": "^[a-f0-9]{64}$",
++          "title": "Source Hash",
++          "type": "string"
++        },
++        "source_path": {
++          "maxLength": 1024,
++          "minLength": 1,
++          "title": "Source Path",
++          "type": "string"
++        }
++      },
++      "required": [
++        "kb_name",
++        "source_path",
++        "source_hash"
++      ],
++      "title": "KnowledgeDocumentScope",
++      "type": "object"
++    },
+     "LLMSelection": {
+       "additionalProperties": false,
+@@ -420,4 +461,70 @@
+       ],
+       "title": "OutgoingAttachment",
++      "type": "object"
++    },
++    "PdfRegionSelection": {
++      "additionalProperties": false,
++      "description": "裁剪坐标相对原页左上角归一化，实际像素由服务端读取。",
++      "properties": {
++        "kind": {
++          "const": "region",
++          "title": "Kind",
++          "type": "string"
++        },
++        "page": {
++          "minimum": 1,
++          "title": "Page",
++          "type": "integer"
++        },
++        "rect": {
++          "items": {
++            "type": "number"
++          },
++          "maxItems": 4,
++          "minItems": 4,
++          "title": "Rect",
++          "type": "array"
++        }
++      },
++      "required": [
++        "kind",
++        "page",
++        "rect"
++      ],
++      "title": "PdfRegionSelection",
++      "type": "object"
++    },
++    "PdfTextSelection": {
++      "additionalProperties": false,
++      "description": "原文按行拼接，使用 Unicode 码点的左闭右开区间。",
++      "properties": {
++        "end": {
++          "minimum": 1,
++          "title": "End",
++          "type": "integer"
++        },
++        "kind": {
++          "const": "text",
++          "title": "Kind",
++          "type": "string"
++        },
++        "page": {
++          "minimum": 1,
++          "title": "Page",
++          "type": "integer"
++        },
++        "start": {
++          "minimum": 0,
++          "title": "Start",
++          "type": "integer"
++        }
++      },
++      "required": [
++        "kind",
++        "page",
++        "start",
++        "end"
++      ],
++      "title": "PdfTextSelection",
+       "type": "object"
+     },
+@@ -984,4 +1091,9 @@
+           "title": "Create Target"
+         },
++        "follow_default_llm": {
++          "default": false,
++          "title": "Follow Default Llm",
++          "type": "boolean"
++        },
+         "followup_question_context": {
+           "anyOf": [
+@@ -1003,4 +1115,8 @@
+           "title": "History References",
+           "type": "array"
++        },
++        "kb_document_scope": {
++          "$ref": "#/$defs/KnowledgeDocumentScope",
++          "title": "Kb Document Scope"
+         },
+         "knowledge_bases": {
+@@ -1350,4 +1466,15 @@
+           "title": "Superseded Turn Id"
+         },
++        "task_llm_selection": {
++          "anyOf": [
++            {
++              "$ref": "#/$defs/LLMSelection"
++            },
++            {
++              "type": "null"
++            }
++          ],
++          "default": null
++        },
+         "timed_media_id": {
+           "anyOf": [
+@@ -1387,4 +1514,15 @@
+           "default": null,
+           "title": "Tools"
++        },
++        "turn_llm_selection": {
++          "anyOf": [
++            {
++              "$ref": "#/$defs/LLMSelection"
++            },
++            {
++              "type": "null"
++            }
++          ],
++          "default": null
+         },
+         "type": {

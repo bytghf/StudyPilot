@@ -1,0 +1,2068 @@
+diff --git a/deeptutor/knowledge/add_documents.py b/deeptutor/knowledge/add_documents.py
+--- a/deeptutor/knowledge/add_documents.py
++++ b/deeptutor/knowledge/add_documents.py
+@@ -20,4 +20,5 @@
+ from deeptutor.services.config import resolve_llm_runtime_config
+ from deeptutor.services.file_io import atomic_write_json, atomic_write_text
++from deeptutor.services.material_access import MaterialDenied
+ from deeptutor.services.parsing.cache import cache_root_for, reclaim_sources
+ from deeptutor.services.rag.factory import (
+@@ -592,4 +593,7 @@
+ 
+         ingested_hashes = self.get_ingested_hashes()
++        from deeptutor.services.rag.upload_snapshot import current_upload
++
++        batch = current_upload(self.kb_dir)
+         files_to_process: list[Path] = []
+         resolved_source_root = Path(source_root).resolve() if source_root else None
+@@ -597,10 +601,18 @@
+         for source in source_files:
+             source_path = Path(source)
+-            if not source_path.exists() or not source_path.is_file():
++            content = batch.staged(source_path) if batch else source_path
++            if not content.is_file():
+                 logger.warning(f"Missing file: {source}")
+                 continue
+ 
+-            current_hash = self._get_file_hash(source_path)
+-            if current_hash in ingested_hashes.values() and not allow_duplicates:
++            if batch is not None:
++                # 上传快照已按当前有效原件去重。此处重读旧摘要会误跳过失效索引的重传。
++                if source_path.resolve() not in batch.expected:
++                    raise ValueError("待导入的文件不属于本批次。")
++                files_to_process.append(source_path)
++                continue
++
++            current_hash = self._get_file_hash(content)
++            if not allow_duplicates and current_hash in ingested_hashes.values():
+                 logger.info(f"Skipped (content already indexed): {source_path.name}")
+                 continue
+@@ -700,4 +712,7 @@
+                 task_id=self.progress_tracker.task_id if self.progress_tracker is not None else "",
+             )
++        except MaterialDenied:
++            # 资料授权拒绝不属于文件系统错误，也不能拆批重试。
++            raise
+         except PermissionError as exc:
+             logger.exception("Permission denied while indexing a LlamaIndex batch: %s", exc)
+@@ -808,4 +823,6 @@
+                     failures.append(DocumentIndexFailure(doc_file, error))
+                     logger.error(f"Failed to index: {doc_file.name}")
++            except MaterialDenied:
++                raise
+             except PermissionError as e:
+                 logger.exception("Permission denied while indexing %s: %s", doc_file.name, e)
+diff --git a/deeptutor/knowledge/indexing_run.py b/deeptutor/knowledge/indexing_run.py
+--- a/deeptutor/knowledge/indexing_run.py
++++ b/deeptutor/knowledge/indexing_run.py
+@@ -9,4 +9,5 @@
+ 
+ import asyncio
++from contextvars import ContextVar
+ from hashlib import sha256
+ import json
+@@ -132,4 +133,71 @@
+ 
+ 
++def acquire_index_lease(kb_dir: Path):
++    """删除与索引共用非阻塞的跨进程写锁。关闭句柄即释放，不覆盖任务日志。"""
++    lease = (kb_dir / ".indexing.lock").open("a+b")
++    try:
++        if sys.platform == "win32":
++            import msvcrt
++
++            lease.seek(0)
++            if not lease.read(1):
++                lease.write(b"\0")
++                lease.flush()
++            lease.seek(0)
++            msvcrt.locking(lease.fileno(), msvcrt.LK_NBLCK, 1)
++        else:
++            import fcntl
++
++            fcntl.flock(lease.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
++    except OSError as exc:
++        lease.close()
++        raise IndexingBusyError(
++            "An indexing worker still owns this knowledge base. Wait for it to settle before retrying."
++        ) from exc
++    return lease
++
++
++_RESERVED = ContextVar("reserved_index_task", default=None)
++
++
++class IndexReservation:
++    """请求先取得写锁，后台任务及其串行索引过程共用。最后一个执行者退出才解锁。"""
++
++    def __init__(self, kb_dir: Path):
++        self.kb_dir = kb_dir.resolve()
++        self.task_id = ""
++        self._lease = acquire_index_lease(self.kb_dir)
++        self._guard = threading.Lock()
++        self._borrowed = False
++        self._finished = False
++
++    def borrow(self):
++        with self._guard:
++            if self._finished or self._borrowed:
++                raise IndexingBusyError("本次写入已结束或仍有工作线程正在使用索引。")
++            self._borrowed = True
++
++    def release(self, *, worker=False):
++        with self._guard:
++            if worker:
++                self._borrowed = False
++            else:
++                self._finished = True
++            if self._finished and not self._borrowed:
++                self._lease.close()
++
++    def bind(self, handler):
++        async def run(**kwargs):
++            self.task_id = kwargs["task_id"]
++            token = _RESERVED.set(self)
++            try:
++                return await handler(**kwargs)
++            finally:
++                _RESERVED.reset(token)
++                self.release()
++
++        return run
++
++
+ class IndexingRun:
+     def __init__(
+@@ -154,4 +222,5 @@
+         self.data: dict[str, Any] = {}
+         self._lock = None
++        self._reservation = None
+         self._token = None
+         self._source_paths: dict[str, Path] = {}
+@@ -180,24 +249,14 @@
+     def _start(self, bind_context=True):
+         self.kb_dir.mkdir(parents=True, exist_ok=True)
+-        self._lock = (self.kb_dir / ".indexing.lock").open("a+b")
+-        try:
+-            if sys.platform == "win32":
+-                import msvcrt
+-
+-                self._lock.seek(0)
+-                if not self._lock.read(1):
+-                    self._lock.write(b"\0")
+-                    self._lock.flush()
+-                self._lock.seek(0)
+-                msvcrt.locking(self._lock.fileno(), msvcrt.LK_NBLCK, 1)
+-            else:
+-                import fcntl
+-
+-                fcntl.flock(self._lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+-        except OSError as exc:
+-            self._lock.close()
+-            raise IndexingBusyError(
+-                "An indexing worker still owns this knowledge base. Wait for it to settle before retrying."
+-            ) from exc
++        reservation = _RESERVED.get()
++        if (
++            reservation is not None and self.provider == "llamaindex"
++            and self.kb_dir.resolve() == reservation.kb_dir
++        ):
++            reservation.borrow()
++            self._reservation = reservation
++            self.task_id = reservation.task_id
++        else:
++            self._lock = acquire_index_lease(self.kb_dir)
+         try:
+             previous = visible_run(self.kb_dir)
+@@ -245,6 +304,11 @@
+             classification = FileTypeRouter.classify_files(candidates)
+             unsupported = set(classification.unsupported)
++            from deeptutor.services.rag.upload_snapshot import current_upload
++
++            batch = current_upload(self.kb_dir) if self.action == "upload" else None
+             for name in candidates:
+                 source = Path(name)
++                if batch and source.resolve() in batch.expected:
++                    source = batch.staged(source)
+                 key = self.source_key(source)
+                 self._source_paths[key] = source
+@@ -315,4 +379,7 @@
+ 
+     def _release_lock(self):
++        if self._reservation is not None:
++            self._reservation.release(worker=True)
++            self._reservation = None
+         if self._lock is not None and not self._lock.closed:
+             if sys.platform == "win32":
+@@ -333,4 +400,9 @@
+ 
+     def source_key(self, source: Path) -> str:
++        from deeptutor.services.rag.upload_snapshot import current_upload
++
++        batch = current_upload(self.kb_dir)
++        if batch and source.resolve().is_relative_to(batch.incoming):
++            return source.resolve().relative_to(batch.incoming).as_posix()
+         try:
+             return source.resolve().relative_to((self.kb_dir / "raw").resolve()).as_posix()
+diff --git a/deeptutor/knowledge/initializer.py b/deeptutor/knowledge/initializer.py
+--- a/deeptutor/knowledge/initializer.py
++++ b/deeptutor/knowledge/initializer.py
+@@ -21,4 +21,5 @@
+ from deeptutor.services.config import resolve_llm_runtime_config
+ from deeptutor.services.file_io import atomic_write_json
++from deeptutor.services.material_access import MaterialDenied
+ from deeptutor.services.rag.factory import normalize_provider_name
+ from deeptutor.services.rag.service import RAGService
+@@ -291,4 +292,10 @@
+                     exc_info=True,
+                 )
++        except MaterialDenied as e:
++            self.progress_tracker.update(
++                ProgressStage.ERROR, message_key="资料授权不足", error=str(e),
++                error_code=e.error_code, retryable=False,
++            )
++            raise
+         except PermissionError as e:
+             error_msg = format_data_volume_permission_error(self.kb_dir, cause=e)
+diff --git a/deeptutor/knowledge/manager.py b/deeptutor/knowledge/manager.py
+--- a/deeptutor/knowledge/manager.py
++++ b/deeptutor/knowledge/manager.py
+@@ -447,4 +447,19 @@
+ 
+                     kb_dir = self.base_dir / kb_name
++                    progress = kb_entry.get("progress")
++                    if (
++                        provider == DEFAULT_PROVIDER
++                        and kb_entry.get("status") in {"processing", "initializing"}
++                        and isinstance(progress, dict)
++                    ):
++                        from deeptutor.knowledge.progress_tracker import visible_progress
++
++                        visible = visible_progress(progress, kb_dir)
++                        if visible.get("error_code") == "knowledge_task_interrupted":
++                            kb_entry.update(
++                                status="error", progress=visible,
++                                last_error=visible.get("message") or "索引任务已中断。",
++                            )
++                            config_changed = True
+                     legacy_storage = kb_dir / "rag_storage"
+                     has_llamaindex_index = has_ready_provider_index(kb_dir, DEFAULT_PROVIDER)
+@@ -554,5 +569,19 @@
+ 
+         kb_config = self.config["knowledge_bases"][name]
+-        kb_config["status"] = status
++        # 失败的是这次更新。保留原库状态和失败详情，不刷新发布签名或成功时间。
++        retain_ready = False
++        if status == "error" and progress and progress.get("error_code") == "material_permission_denied":
++            from deeptutor.services.rag.upload_snapshot import current_upload
++
++            batch = current_upload(self.base_dir / name)
++            retain_ready = bool(
++                batch and batch.retained_signature
++                and batch.retained_signature == kb_config.get("embedding_signature")
++                and kb_config.get("status") == "processing"
++                and not kb_config.get("needs_reindex")
++                and progress.get("task_id")
++                and progress["task_id"] == (kb_config.get("progress") or {}).get("task_id")
++            )
++        kb_config["status"] = "ready" if retain_ready else status
+         kb_config["updated_at"] = datetime.now().isoformat()
+         index_changed = False
+@@ -1570,4 +1599,6 @@
+ 
+         # For old KBs without status field, determine status from rag_storage
++        from deeptutor.knowledge.indexing_run import _lease_is_held
++
+         if effective_needs_reindex:
+             status = "needs_reindex"
+@@ -1583,4 +1614,5 @@
+             and has_ready_provider
+             and not (isinstance(progress, dict) and progress.get("stage") == "error")
++            and not (rag_provider == DEFAULT_PROVIDER and _lease_is_held(kb_dir))
+         ):
+             # A ready index version exists on disk but the persisted status is
+diff --git a/deeptutor/knowledge/progress_tracker.py b/deeptutor/knowledge/progress_tracker.py
+--- a/deeptutor/knowledge/progress_tracker.py
++++ b/deeptutor/knowledge/progress_tracker.py
+@@ -49,5 +49,34 @@
+ 
+ def visible_progress(progress: dict, kb_dir: Path) -> dict:
+-    """A prepared native terminal record is visible only after publication."""
++    """只在写锁已释放且任务日志确认为中断时，向旧客户端投影为可恢复的错误。"""
++    if progress.get("task_id") and progress.get("stage") in {
++        "starting", "initializing", "processing_documents", "processing_file"
++    }:
++        from .indexing_run import _lease_is_held, visible_run
++
++        try:
++            if _lease_is_held(kb_dir):
++                return progress
++            run = visible_run(kb_dir)
++            if run and run["state"] == "interrupted" and run.get("provider") == "llamaindex":
++                same_task = progress["task_id"] == run["task_id"]
++                # 旧版单文件上传未传入外层 task_id。只兼容时间窗相符的旧日志。
++                if not same_task and str(run["task_id"]).startswith("index_"):
++                    stamp = datetime.fromisoformat(progress["timestamp"]).timestamp()
++                    same_task = (
++                        str(progress["task_id"]).startswith("kb_upload_")
++                        and run.get("action") == "upload"
++                        and run["started_at"] - 60 <= stamp <= run["last_activity_at"] + 60
++                    )
++                if same_task:
++                    message = "索引任务已中断。请核对原件后选择「重建索引」恢复，重建前请确认向量化授权和费用。"
++                    return {
++                        **progress, "stage": "error", "error_code": "knowledge_task_interrupted",
++                        "error": message, "message": message, "message_key": message,
++                        "message_params": {}, "retryable": True, "index_changed": False,
++                    }
++        except (OSError, TypeError, ValueError, KeyError, AttributeError):
++            # 日志不可读时不能据此修改正在运行的任务。
++            return progress
+     version = progress.get("publication_version")
+     if progress.get("stage") != "completed" or not version:
+diff --git a/deeptutor/services/embedding/adapters/base.py b/deeptutor/services/embedding/adapters/base.py
+--- a/deeptutor/services/embedding/adapters/base.py
++++ b/deeptutor/services/embedding/adapters/base.py
+@@ -75,4 +75,16 @@
+     contents: Optional[List[Dict[str, Any]]] = None
+     enable_fusion: Optional[bool] = None
++    # 仅由后端调用点标记查询或固定探针，不改变供应商的输入参数。
++    is_query: bool = False
++    is_probe: bool = False
++
++    def check_access(self, endpoint: str, model: str) -> None:
++        from deeptutor.services.material_access import current_materials, require_access
++
++        query = not self.contents and (self.is_query or (self.is_probe and not current_materials()))
++        require_access(
++            endpoint, model, "query" if query else "embedding", require_source=not query,
++            payload=self.contents or self.texts,
++        )
+ 
+ 
+diff --git a/deeptutor/services/embedding/adapters/cohere.py b/deeptutor/services/embedding/adapters/cohere.py
+--- a/deeptutor/services/embedding/adapters/cohere.py
++++ b/deeptutor/services/embedding/adapters/cohere.py
+@@ -129,6 +129,7 @@
+ 
+         async with httpx.AsyncClient(
+-            timeout=self.request_timeout, verify=not disable_ssl_verify_enabled()
++            timeout=self.request_timeout, verify=not disable_ssl_verify_enabled(), trust_env=False
+         ) as client:
++            request.check_access(url, payload["model"])
+             response = await client.post(url, json=payload, headers=headers)
+ 
+diff --git a/deeptutor/services/embedding/adapters/dashscope_native.py b/deeptutor/services/embedding/adapters/dashscope_native.py
+--- a/deeptutor/services/embedding/adapters/dashscope_native.py
++++ b/deeptutor/services/embedding/adapters/dashscope_native.py
+@@ -26,4 +26,5 @@
+ 
+ from deeptutor.services.config.embedding_endpoint import (
++    dashscope_embedding_endpoint,
+     is_dashscope_multimodal_embedding_model,
+ )
+@@ -93,6 +94,15 @@
+         return params
+ 
++    @staticmethod
++    def _call(request: EmbeddingRequest, call, **kwargs):
++        # 在实际执行 SDK 的线程重新核验，并绑定到解析出的地址，禁止进程全局 URL 改写。
++        model = kwargs["model"]
++        endpoint = dashscope_embedding_endpoint(model)
++        request.check_access(endpoint, model)
++        return call(base_address=endpoint.split("/services/", 1)[0], **kwargs)
++
+     async def embed(self, request: EmbeddingRequest) -> EmbeddingResponse:
+         model_name = request.model or self.model
++        request.check_access(dashscope_embedding_endpoint(model_name), model_name)
+         if is_dashscope_multimodal_embedding_model(model_name):
+             return await self._embed_multimodal(request, model_name)
+@@ -125,4 +135,6 @@
+         # and the API responds with HTTP 400 ("Input should be a valid list").
+         resp = await asyncio.to_thread(
++            self._call,
++            request,
+             MultiModalEmbedding.call,
+             api_key=self.api_key,
+@@ -156,4 +168,6 @@
+         # matches MultiModalEmbedding, so we reuse the shared parsers below.
+         resp = await asyncio.to_thread(
++            self._call,
++            request,
+             TextEmbedding.call,
+             api_key=self.api_key,
+diff --git a/deeptutor/services/embedding/adapters/gemini.py b/deeptutor/services/embedding/adapters/gemini.py
+--- a/deeptutor/services/embedding/adapters/gemini.py
++++ b/deeptutor/services/embedding/adapters/gemini.py
+@@ -305,6 +305,8 @@
+                 async with httpx.AsyncClient(
+                     timeout=timeout,
++                    trust_env=False,
+                     verify=not disable_ssl_verify_enabled(),
+                 ) as client:
++                    request.check_access(url, model)
+                     response = await client.post(url, json=payload, headers=headers)
+                 if response.status_code == 429:
+diff --git a/deeptutor/services/embedding/adapters/jina.py b/deeptutor/services/embedding/adapters/jina.py
+--- a/deeptutor/services/embedding/adapters/jina.py
++++ b/deeptutor/services/embedding/adapters/jina.py
+@@ -115,6 +115,7 @@
+ 
+         async with httpx.AsyncClient(
+-            timeout=self.request_timeout, verify=not disable_ssl_verify_enabled()
++            timeout=self.request_timeout, verify=not disable_ssl_verify_enabled(), trust_env=False
+         ) as client:
++            request.check_access(url, payload["model"])
+             response = await client.post(url, json=payload, headers=headers)
+ 
+diff --git a/deeptutor/services/embedding/adapters/ollama.py b/deeptutor/services/embedding/adapters/ollama.py
+--- a/deeptutor/services/embedding/adapters/ollama.py
++++ b/deeptutor/services/embedding/adapters/ollama.py
+@@ -68,6 +68,7 @@
+         try:
+             async with httpx.AsyncClient(
+-                timeout=self.request_timeout, verify=not disable_ssl_verify_enabled()
++                timeout=self.request_timeout, verify=not disable_ssl_verify_enabled(), trust_env=False
+             ) as client:
++                request.check_access(url, payload["model"])
+                 response = await client.post(
+                     url,
+diff --git a/deeptutor/services/embedding/adapters/openai_compatible.py b/deeptutor/services/embedding/adapters/openai_compatible.py
+--- a/deeptutor/services/embedding/adapters/openai_compatible.py
++++ b/deeptutor/services/embedding/adapters/openai_compatible.py
+@@ -4,4 +4,5 @@
+ import logging
+ from typing import Any, Dict
++from urllib.parse import urlencode
+ 
+ import httpx
+@@ -10,4 +11,6 @@
+ from deeptutor.services.llm.error_mapping import parse_retry_after_seconds
+ from deeptutor.services.llm.openai_http_client import disable_ssl_verify_enabled
++from deeptutor.services.llm.usage_estimation import estimate_prompt_tokens
++from deeptutor.services.material_access import MaterialDenied
+ 
+ from .base import (
+@@ -240,4 +243,6 @@
+         import asyncio
+ 
++        from deeptutor.services.budget import classify_provider, reserve
++
+         headers = {"Content-Type": "application/json"}
+         api_key = self._auth_api_key()
+@@ -249,10 +254,9 @@
+         # URL transparency: hit `base_url` verbatim. Azure's `?api-version=...`
+         # is a query param (not a path component) so we still append it.
+-        url = self.base_url
++        endpoint = self.base_url
++        url = endpoint
+         if self.api_version:
+-            if "?" not in url:
+-                url += f"?api-version={self.api_version}"
+-            else:
+-                url += f"&api-version={self.api_version}"
++            # 仅追加 SDK 的固定版本字段，不允许原配置内的其他查询参数沿用授权。
++            url += ("&" if "?" in url else "?") + urlencode({"api-version": self.api_version})
+ 
+         logger.debug(f"Sending embedding request to {url} with {len(request.texts)} texts")
+@@ -267,4 +271,7 @@
+         rate_limit_retries = 0
+         transport_retries = 0
++        # 按实际端点计价。计费模块只接收模型名和数量，不传入正文或请求头。
++        provider = classify_provider(url)
++        estimated_tokens = max(1, estimate_prompt_tokens(payload["input"]))
+         # 槽位必须 > 限流重试上限：429 的 continue 也消耗 attempt，若循环
+         # 先耗尽而 last_exc 仍为 None，会静默落到循环外的 data 引用上
+@@ -273,9 +280,29 @@
+         # + 1 次 encoding_format 重试）给足。
+         for _attempt in range(1 + self._MAX_RETRIES + self._MAX_RATE_LIMIT_RETRIES + 1):
++            request.check_access(endpoint, model)
++            # 每批的每次实际请求单独预留。预算拒绝不能进入网络重试。
++            ticket = reserve(
++                provider=provider,
++                model=model,
++                feature="向量化",
++                input_tokens=estimated_tokens,
++                max_tokens=0,
++            )
+             try:
+                 async with httpx.AsyncClient(
+-                    timeout=timeout, verify=not disable_ssl_verify_enabled()
++                    timeout=timeout, verify=not disable_ssl_verify_enabled(), trust_env=False
+                 ) as client:
++                    try:
++                        request.check_access(endpoint, model)
++                    except MaterialDenied:
++                        ticket.fail(charged=False)
++                        ticket = None
++                        raise
+                     response = await client.post(url, json=payload, headers=headers)
++                    if response.status_code >= 400:
++                        ticket.fail(
++                            charged=response.status_code not in (400, 401, 402, 403, 404, 429)
++                        )
++                        ticket = None
+ 
+                     # Handle rate limiting (429) with retry
+@@ -370,6 +397,12 @@
+                             provider=self.PROVIDER_NAME,
+                         ) from exc
++                    # 即使后续向量维度或长度校验失败，仍需记录供应商返回的用量。
++                    usage = data.get("usage") if isinstance(data, dict) else None
++                    ticket.settle(usage if isinstance(usage, dict) else None)
++                    ticket = None
+                 break
+             except httpx.TransportError as exc:
++                if ticket is not None:
++                    ticket.fail()
+                 # httpx.TransportError covers all transient transport-layer
+                 # failures: ConnectError, ReadError, WriteError, ConnectTimeout,
+@@ -393,4 +426,9 @@
+                     )
+                     raise
++            except BaseException:
++                # 包括任务取消、解码异常。已处理的拒绝响应不重复结算。
++                if ticket is not None:
++                    ticket.fail()
++                raise
+         else:
+             if last_exc:
+diff --git a/deeptutor/services/embedding/adapters/openai_sdk.py b/deeptutor/services/embedding/adapters/openai_sdk.py
+--- a/deeptutor/services/embedding/adapters/openai_sdk.py
++++ b/deeptutor/services/embedding/adapters/openai_sdk.py
+@@ -11,8 +11,9 @@
+ from typing import Any, Dict
+ 
++import httpx
+ from openai import APIConnectionError, APIError, APIStatusError, AsyncOpenAI
+ 
+ from deeptutor.services.embedding.request_options import should_send_embedding_dimensions
+-from deeptutor.services.llm.openai_http_client import openai_client_kwargs
++from deeptutor.services.llm.openai_http_client import disable_ssl_verify_enabled
+ 
+ from .base import (
+@@ -54,6 +55,9 @@
+                 else None
+             ),
+-            max_retries=2,
+-            **openai_client_kwargs(timeout=max(self.request_timeout, 60)),
++            max_retries=0,
++            http_client=httpx.AsyncClient(
++                timeout=max(self.request_timeout, 60), trust_env=False,
++                follow_redirects=False, verify=not disable_ssl_verify_enabled(),
++            ),
+         )
+ 
+@@ -80,4 +84,5 @@
+         client = self._build_client()
+         try:
++            request.check_access(str(client.base_url), model)
+             response = await client.embeddings.create(**kwargs)
+         except APIStatusError as exc:
+diff --git a/deeptutor/services/embedding/adapters/volcengine.py b/deeptutor/services/embedding/adapters/volcengine.py
+--- a/deeptutor/services/embedding/adapters/volcengine.py
++++ b/deeptutor/services/embedding/adapters/volcengine.py
+@@ -47,5 +47,5 @@
+             if dimensions:
+                 payload["dimensions"] = dimensions
+-            result = await self._post(url, payload, headers, timeout, model)
++            result = await self._post(url, payload, headers, timeout, model, request)
+             rows = result.get("data")
+             if vision and isinstance(rows, dict):
+@@ -87,4 +87,5 @@
+         timeout: httpx.Timeout,
+         model_name: str,
++        request: EmbeddingRequest,
+     ) -> dict:
+         last_exc: Exception | None = None
+@@ -92,6 +93,7 @@
+             try:
+                 async with httpx.AsyncClient(
+-                    timeout=timeout, verify=not disable_ssl_verify_enabled()
++                    timeout=timeout, verify=not disable_ssl_verify_enabled(), trust_env=False
+                 ) as client:
++                    request.check_access(url, model_name)
+                     response = await client.post(url, json=payload, headers=headers)
+                 if response.status_code == 429 and attempt < self._MAX_RETRIES:
+diff --git a/deeptutor/services/embedding/client.py b/deeptutor/services/embedding/client.py
+--- a/deeptutor/services/embedding/client.py
++++ b/deeptutor/services/embedding/client.py
+@@ -4,4 +4,5 @@
+ 
+ from contextlib import asynccontextmanager
++from contextvars import copy_context
+ import logging
+ import threading
+@@ -15,7 +16,8 @@
+     embedding_endpoint_validation_error,
+ )
++from deeptutor.services.material_access import MaterialDenied, current_materials, require_access
+ 
+ from .adapters import ADAPTER_BACKENDS, BaseEmbeddingAdapter, EmbeddingRequest
+-from .config import EmbeddingConfig, get_embedding_config
++from .config import LOCAL_TERMS_BINDING, EmbeddingConfig, get_embedding_config, local_terms_config
+ from .validation import validate_embedding_batch
+ 
+@@ -101,5 +103,12 @@
+                 "update the visible Endpoint URL instead of relying on hidden path appending."
+             )
+-        adapter_class = _resolve_adapter_class(self.config.binding)
++        if self.config.binding == LOCAL_TERMS_BINDING:
++            from .adapters.local_terms import LocalTermsAdapter
++
++            if self.config != local_terms_config():
++                raise ValueError("内置关键词索引配置不一致，请重新选择本机关键词索引。")
++            adapter_class = LocalTermsAdapter
++        else:
++            adapter_class = _resolve_adapter_class(self.config.binding)
+         self.adapter = adapter_class(
+             {
+@@ -129,9 +138,19 @@
+         if not texts:
+             return []
++        if input_type == "search_query" and current_materials():
++            # 分批以前核验完整查询，防止短文档被拆成多批后绕过片段限制。
++            require_access(
++                self.config.effective_url or self.config.base_url, self.config.model, "query",
++                payload=texts,
++            )
+ 
+         # Only adapters that opted in receive the role. Forwarding it to every
+         # backend would change the request Jina has always sent (no `task`) and
+         # silently invalidate the indexes built from it.
+-        role = input_type if getattr(self.adapter, "SUPPORTS_INPUT_TYPE", False) else None
++        role = (
++            input_type
++            if input_type != "probe" and getattr(self.adapter, "SUPPORTS_INPUT_TYPE", False)
++            else None
++        )
+ 
+         # Clamp configured batch size against the provider's per-request item
+@@ -158,8 +177,13 @@
+                 dimensions=self.config.dim or None,
+                 input_type=role,
++                is_query=input_type == "search_query",
++                is_probe=input_type == "probe",
+             )
+             try:
+                 await self._wait_for_request_slot()
++                request.check_access(self.config.effective_url or self.config.base_url, request.model)
+                 response = await self.adapter.embed(request)
++            except MaterialDenied:
++                raise
+             except Exception as exc:
+                 # Capture batch context so the task log stream / KB diagnostics
+@@ -269,4 +293,5 @@
+             )
+             await self._wait_for_request_slot()
++            request.check_access(self.config.effective_url or self.config.base_url, request.model)
+             response = await self.adapter.embed(request)
+             validated = validate_embedding_batch(
+@@ -317,5 +342,5 @@
+ 
+         with concurrent.futures.ThreadPoolExecutor() as executor:
+-            future = executor.submit(asyncio.run, self.embed(texts))
++            future = executor.submit(copy_context().run, asyncio.run, self.embed(texts))
+             return future.result()
+ 
+diff --git a/deeptutor/services/embedding/config.py b/deeptutor/services/embedding/config.py
+--- a/deeptutor/services/embedding/config.py
++++ b/deeptutor/services/embedding/config.py
+@@ -9,4 +9,9 @@
+ 
+ from deeptutor.services.config import resolve_embedding_runtime_config
++
++
++LOCAL_TERMS_SELECTION = {"profile_id": "studypilot-local", "model_id": "terms-v1"}
++LOCAL_TERMS_BINDING = "studypilot_terms"
++LOCAL_TERMS_DIM = 1024
+ 
+ 
+@@ -37,6 +42,25 @@
+ 
+ 
++def local_terms_config() -> EmbeddingConfig:
++    # 此回环标识仅参与本地资料授权检查和版本签名。适配器在进程内计算，不发送 HTTP。
++    identity = "http://127.0.0.1/studypilot/terms-v1"
++    return EmbeddingConfig(
++        model="studypilot-terms-v1",
++        api_key="",
++        base_url=identity,
++        effective_url=identity,
++        binding=LOCAL_TERMS_BINDING,
++        provider_name=LOCAL_TERMS_BINDING,
++        provider_mode="local",
++        dim=LOCAL_TERMS_DIM,
++    )
++
++
+ def scoped_embedding_config() -> EmbeddingConfig | None:
+     return _scoped_config.get()
++
++
++def using_local_terms() -> bool:
++    return getattr(scoped_embedding_config(), "binding", None) == LOCAL_TERMS_BINDING
+ 
+ 
+@@ -57,4 +81,6 @@
+     if selection is None and catalog is None and _scoped_config.get() is not None:
+         return _scoped_config.get()
++    if selection == LOCAL_TERMS_SELECTION:
++        return local_terms_config()
+     if selection is not None:
+         from deeptutor.services.config import get_model_catalog_service
+diff --git a/deeptutor/services/rag/embedding_binding.py b/deeptutor/services/rag/embedding_binding.py
+--- a/deeptutor/services/rag/embedding_binding.py
++++ b/deeptutor/services/rag/embedding_binding.py
+@@ -197,4 +197,6 @@
+     entry: dict, *, catalog: dict | None = None, kb_dir: Path | None = None
+ ) -> tuple[str, EmbeddingConfig | None]:
++    from deeptutor.services.embedding.config import LOCAL_TERMS_SELECTION
++
+     selection = entry.get("embedding_selection")
+     if not selection:
+@@ -202,11 +204,18 @@
+     if not isinstance(selection, dict):
+         return "missing", None
+-    catalog = catalog if catalog is not None else load_catalog()
+-    service = catalog.get("services", {}).get("embedding", {})
+-    profile = next(
+-        (p for p in service.get("profiles", []) if p.get("id") == selection.get("profile_id")), None
+-    )
+-    if not any(m.get("id") == selection.get("model_id") for m in (profile or {}).get("models", [])):
+-        return "missing", None
++    if selection == LOCAL_TERMS_SELECTION:
++        if entry.get("rag_provider", "llamaindex") != "llamaindex":
++            return "unconfigured", None
++    else:
++        catalog = catalog if catalog is not None else load_catalog()
++        service = catalog.get("services", {}).get("embedding", {})
++        profile = next(
++            (p for p in service.get("profiles", []) if p.get("id") == selection.get("profile_id")),
++            None,
++        )
++        if not any(
++            m.get("id") == selection.get("model_id") for m in (profile or {}).get("models", [])
++        ):
++            return "missing", None
+     try:
+         config = get_embedding_config(selection, catalog=catalog)
+diff --git a/deeptutor/services/rag/index_versioning.py b/deeptutor/services/rag/index_versioning.py
+--- a/deeptutor/services/rag/index_versioning.py
++++ b/deeptutor/services/rag/index_versioning.py
+@@ -128,5 +128,6 @@
+     for child in children:
+         try:
+-            if child.is_dir() and _VERSION_RE.match(child.name):
++            # Reject unrelated entries by name before doing a filesystem stat.
++            if _VERSION_RE.match(child.name) and child.is_dir():
+                 version_dirs.append(child)
+         except OSError:
+@@ -553,5 +554,6 @@
+     _ = signature
+     kb_dir.mkdir(parents=True, exist_ok=True)
+-    while True:
++    # 同名普通文件或损坏链接不计入版本号，不能无限重试同一路径。
++    for _ in range(8):
+         target = _next_flat_version_dir(kb_dir)
+         try:
+@@ -559,5 +561,8 @@
+             break
+         except FileExistsError:
+-            continue
++            if not target.is_dir() or target.is_symlink():
++                raise
++    else:
++        raise FileExistsError("知识库版本目录被占用，请稍后重试。")
+     from deeptutor.services.file_io import atomic_write_json
+ 
+diff --git a/deeptutor/services/rag/pipelines/llamaindex/config.py b/deeptutor/services/rag/pipelines/llamaindex/config.py
+--- a/deeptutor/services/rag/pipelines/llamaindex/config.py
++++ b/deeptutor/services/rag/pipelines/llamaindex/config.py
+@@ -135,4 +135,6 @@
+     on a MockLLM, so it is not user-tunable.
+     """
++    from deeptutor.services.embedding.config import using_local_terms
++
+     try:
+         settings = _load_runtime_settings()
+@@ -143,5 +145,7 @@
+         vector_top_k_multiplier=int(settings.get("vector_top_k_multiplier", 2) or 2),
+         bm25_top_k_multiplier=int(settings.get("bm25_top_k_multiplier", 2) or 2),
+-        reranker_model=normalize_reranker_model(settings.get("reranker_model")),
++        reranker_model=(
++            "" if using_local_terms() else normalize_reranker_model(settings.get("reranker_model"))
++        ),
+         rerank_top_k=int(settings.get("rerank_top_k", 50) or 50),
+     )
+diff --git a/deeptutor/services/rag/pipelines/llamaindex/document_loader.py b/deeptutor/services/rag/pipelines/llamaindex/document_loader.py
+--- a/deeptutor/services/rag/pipelines/llamaindex/document_loader.py
++++ b/deeptutor/services/rag/pipelines/llamaindex/document_loader.py
+@@ -23,6 +23,10 @@
+ from llama_index.core.schema import ImageNode
+ 
+-from deeptutor.services.config.runtime_settings import DOCUMENT_PARSING_ENGINE_LITEPARSE
++from deeptutor.services.config.runtime_settings import (
++    DOCUMENT_PARSING_ENGINE_LITEPARSE,
++    DOCUMENT_PARSING_ENGINE_TEXT_ONLY,
++)
+ from deeptutor.services.embedding import get_embedding_client
++from deeptutor.services.embedding.config import using_local_terms
+ from deeptutor.services.llm.image_caption_batch import ImageCaptionBatcher
+ from deeptutor.services.llm.image_caption_cache import complete_image_caption
+@@ -84,4 +88,25 @@
+ 
+ 
++def _parser_problem(error: Exception) -> tuple[str, str]:
++    """只输出已知原因，服务端响应、命令行和路径可能含敏感信息。"""
++    from deeptutor.services.parsing.progress import failure_code
++
++    code = failure_code(error)
++    message = str(error).casefold()
++    if isinstance(error.__cause__, PermissionError) or "permission denied" in message:
++        return "permission_denied", "文档解析受阻，请检查原件与解析程序的访问权限。"
++    if isinstance(error.__cause__, OSError) and message.startswith("text-only extraction failed"):
++        return "worker_failed", "本机文本提取进程运行失败，请检查程序运行权限和临时目录。"
++    if "isn't installed" in message or "not ready" in message or "too old" in message:
++        code = "dependency_missing"
++    return code, {
++        "dependency_missing": "解析组件未就绪，请在设置的文档解析中检查安装状态和版本。",
++        "unsupported_input": "当前解析器不支持此格式，请在文档解析设置中切换解析器。",
++        "timeout": "文档解析超时，请重试或拆分文件后导入。",
++        "resource_exhaustion": "文档解析资源不足，请关闭其他程序或拆分文件后重试。",
++        "model_download_failed": "解析模型未能下载，请检查文档解析设置。",
++    }.get(code, "文档解析失败，请检查原件和文档解析设置后重试。")
++
++
+ class LlamaIndexDocumentLoader:
+     """Convert source files into LlamaIndex ``Document`` / ``ImageNode`` objects."""
+@@ -100,4 +125,7 @@
+         visual_candidates: list[VisualAssetCandidate] | None = None,
+     ) -> list[Any]:
++        from deeptutor.services.parsing import ParserError
++
++        parser_problem = ""
+         documents: list[Any] = []
+         image_sources: list[_ImageSource] = []
+@@ -131,5 +159,17 @@
+                         text, extracted_images, parse_engine = fallback
+                         scanned_pdf_needs_ocr = False
++                    elif kb_dir is not None and using_local_terms() and (
++                        scan := await asyncio.to_thread(self._scan_pages, file_path, kb_dir)
++                    ):
++                        # 保留原图的页序与版本。占位节点仍标记为 needs_ocr，不作为文字证据。
++                        self._pdf_documents[str(file_path)] = scan
++                        extracted_images = []
++                        scanned_pdf_needs_ocr = False
++                        from deeptutor.knowledge.indexing_run import current_run
++
++                        if run := current_run():
++                            run.document(file_path, "parsed", reason="", detail="")
+                     else:
++                        self._pdf_documents.pop(str(file_path), None)
+                         self._log_scanned_pdf_without_ocr(
+                             file_path,
+@@ -137,4 +177,9 @@
+                             len(extracted_images),
+                         )
++            except ParserError as exc:
++                # 只跳过失败的原件。解析失败不能推断原页是扫描件。
++                self._pdf_documents.pop(str(file_path), None)
++                parser_problem = parser_problem or str(exc)
++                continue
+             except SourcePageError as exc:
+                 # Parsing can succeed while the original PDF is unreadable.
+@@ -143,11 +188,25 @@
+ 
+                 self._pdf_documents.pop(str(file_path), None)
+-                self.logger.warning("Skipped %s: %s", file_path.name, exc)
++                detail = (
++                    "PDF 有密码保护，请提供可直接读取的原件。"
++                    if "password protected" in str(exc).casefold()
++                    else "无法读取 PDF 原页，请检查文件是否完整且可访问。"
++                )
++                self.logger.warning("Skipped %s: %s", file_path.name, detail)
++                parser_problem = parser_problem or detail
+                 if run := current_run():
+-                    run.document(file_path, "failed", reason="invalid_source", detail=str(exc))
++                    run.document(file_path, "failed", reason="invalid_source", detail=detail)
+                 continue
+             if not scanned_pdf_needs_ocr:
+                 page_documents = self._pdf_documents.pop(str(file_path), [])
+                 if page_documents:
++                    # 文本提取器可能只返回页头。整份空白且无图时不能把页头算作有效资料。
++                    if using_local_terms() and all(
++                        doc.metadata.get("page_status") == "needs_ocr"
++                        and doc.metadata.get("visual_status") != "present"
++                        for doc in page_documents
++                    ):
++                        parser_problem = parser_problem or "PDF 原页没有可读取的文字或图像，请检查原件。"
++                        continue
+                     documents.extend(page_documents)
+                 else:
+@@ -174,4 +233,9 @@
+ 
+         for file_path_str in classification.image_files:
++            if using_local_terms():
++                detail = "本机关键词索引跳过独立图片，请选择带有文字的文档。"
++                parser_problem = parser_problem or detail
++                self.logger.warning(detail)
++                continue
+             path = Path(file_path_str)
+             from deeptutor.services.parsing import get_parse_service
+@@ -202,5 +266,5 @@
+ 
+         legacy_image_sources = [source for source in image_sources if source.visual is None]
+-        if legacy_image_sources:
++        if legacy_image_sources and not using_local_terms():
+             documents.extend(
+                 await self._load_image_nodes(
+@@ -238,6 +302,16 @@
+                 "failed",
+                 reason="invalid_output",
+-                detail="No usable document content.",
+-            )
++                detail=(
++                    "没有可索引的本机文字，请核对文档。"
++                    if using_local_terms() else "No usable document content."
++                ),
++            )
++        if kb_dir is not None:
++            # 建库和追加都传入 kb_dir。整批没有可用文档时将原因交给任务界面。
++            if not documents and parser_problem:
++                raise ParserError(parser_problem)
++            from .current_evidence import bind_source_versions
++
++            await asyncio.to_thread(bind_source_versions, documents, kb_dir / "raw")
+         return documents
+ 
+@@ -252,26 +326,46 @@
+         """Parse a document through the shared, engine-pluggable parse layer.
+ 
+-        Returns ``(text, extracted_images, engine)``. A parse failure (engine
+-        unavailable, unsupported format for the active engine, or models not
+-        ready) is logged and the file is skipped — matching the sibling
+-        LightRAG/GraphRAG pipelines — rather than aborting the whole batch.
++        返回正文、图片与引擎标识。主解析异常由 load 按文件处理。
++        本地 OCR 与独立图片解析失败仍保留各自的回退路径。
+         """
+         from deeptutor.services.parsing import ParserError, get_parse_service
+ 
+         try:
+-            parsed = (parse_service or get_parse_service()).parse(file_path, engine=engine)
++            # 本机索引不继承用户的云端解析器。保留已有纯本地 OCR 回退。
++            parser = (
++                DOCUMENT_PARSING_ENGINE_TEXT_ONLY if using_local_terms() and engine is None else engine
++            )
++            parsed = (parse_service or get_parse_service()).parse(file_path, engine=parser)
+         except ParserError as exc:
++            from deeptutor.services.parsing.progress import current_run
++
++            run = current_run()
++            # 内置文本提取器通过独立进程报告空文本。保留这类扫描页的本地 OCR。
++            cause = exc.__cause__
++            if (
++                engine is None
++                and file_path.suffix.lower() == ".pdf"
++                and getattr(cause, "remote_type", "") == "EmptyDocumentError"
++                and str(cause).endswith(": no extractable text")
++            ):
++                if run:
++                    run.document(file_path, "parsing", reason="", detail="")
++                return "", [], "text_only"
++
++            code, detail = _parser_problem(exc)
+             if engine:
++                detail = "原页未提取到文字，本地 OCR 失败。" + detail
+                 self.logger.warning(
+-                    "Automatic OCR fallback failed for %s with the %s engine: %s",
+-                    file_path.name,
+-                    engine,
+-                    exc,
++                    "Automatic OCR fallback failed for %s: %s", file_path.name, detail
+                 )
+             else:
+                 self.logger.warning(
+-                    f"Skipped {file_path.name}: the active document-parsing engine could "
+-                    f"not handle it ({exc}). Change the engine in Settings → Document Parsing."
+-                )
++                    "Skipped %s: %s (Settings → Document Parsing)", file_path.name, detail
++                )
++            if run:
++                run.document(file_path, "failed", reason=code, detail=detail)
++            # 使用显式解析服务的独立图片仍可交给后续图像加载器。
++            if not engine and parse_service is None:
++                raise ParserError(detail) from None
+             return "", [], ""
+ 
+@@ -285,5 +379,5 @@
+                 self._pdf_documents[str(file_path)] = build_pdf_documents(file_path, parsed, kb_dir)
+             except (pymupdf.FileDataError, OSError) as exc:
+-                raise SourcePageError(f"Cannot read PDF page evidence: {exc}") from exc
++                raise SourcePageError("无法读取 PDF 原页。") from exc
+         images = self._collect_asset_images(parsed.asset_dir, origin=file_path)
+         if kb_dir is not None:
+@@ -341,4 +435,25 @@
+                 )
+             )
++
++    @staticmethod
++    def _scan_pages(file_path: Path, kb_dir: Path) -> list[Any]:
++        """本地 OCR 未返回正文时，仅接纳能直接核实的整份纯图 PDF。"""
++        from types import SimpleNamespace
++
++        import pymupdf
++        from deeptutor.services.rag.source_pages import build_pdf_documents
++
++        native = SimpleNamespace(
++            engine="native_pdf", parser_signature="native-pdf-page-v1", blocks=[], markdown=""
++        )
++        try:
++            pages = build_pdf_documents(file_path, native, kb_dir)
++        except (pymupdf.FileDataError, OSError, RuntimeError, ValueError) as exc:
++            raise SourcePageError("无法读取扫描原页。") from exc
++        if not any(p.metadata.get("visual_status") == "present" for p in pages):
++            return []
++        if any(p.metadata.get("page_status") != "needs_ocr" for p in pages):
++            return []
++        return pages
+ 
+     def _log_scanned_pdf_without_ocr(
+diff --git a/deeptutor/services/rag/pipelines/llamaindex/embedding_adapter.py b/deeptutor/services/rag/pipelines/llamaindex/embedding_adapter.py
+--- a/deeptutor/services/rag/pipelines/llamaindex/embedding_adapter.py
++++ b/deeptutor/services/rag/pipelines/llamaindex/embedding_adapter.py
+@@ -7,4 +7,6 @@
+ from dataclasses import dataclass
+ import logging
++from pathlib import Path
++import re
+ import threading
+ from typing import Any, Callable, List
+@@ -18,4 +20,10 @@
+ from deeptutor.services.embedding.config import scoped_embedding_config
+ from deeptutor.services.embedding.validation import validate_embedding_batch
++from deeptutor.services.material_access import (
++    Material,
++    MaterialDenied,
++    is_local_endpoint,
++    material_scope,
++)
+ 
+ from .config import chunk_geometry
+@@ -120,5 +128,70 @@
+         self._progress_callback = callback
+ 
++    def _node_sources(self, nodes):
++        """逐个核对 02 绑定的原件版本。替换上传时，旧的正式文件可能尚未切换。"""
++        from deeptutor.services.rag.upload_snapshot import current_upload
++
++        config = getattr(self._client, "config", None)
++        endpoint = getattr(config, "effective_url", None) or getattr(config, "base_url", None)
++        refs = {}
++        for node in nodes:
++            meta = node.metadata
++            for field in ("file_path", "source_digest", "document_key"):
++                if field not in node.excluded_embed_metadata_keys:
++                    node.excluded_embed_metadata_keys.append(field)
++            key = str(meta.get("document_key") or "").replace("\\", "/")
++            digest = str(meta.get("source_digest") or "")
++            path = Path(str(meta.get("file_path") or ""))
++            parts = key.split("/")
++            if (
++                path.is_absolute()
++                and len(path.parents) > len(parts)
++                and all(part not in ("", ".", "..") and ":" not in part for part in parts)
++                and path.parts[-len(parts):] == tuple(parts)
++                and path.parents[len(parts) - 1].name == "raw"
++                and re.fullmatch("[0-9a-f]{64}", digest)
++            ):
++                kb = path.parents[len(parts)]
++                if kb.name.startswith(".upload-"):
++                    kb = kb.parent
++                else:
++                    # remap 已将节点路径改成发布后的地址。仅本次上传登记的目标
++                    # 使用本批暂存字节复核，保留正式库名和相对路径作为授权标识。
++                    batch = current_upload(kb)
++                    if batch is not None and path in batch.expected:
++                        if path.resolve() != path or kb != batch.raw.parent:
++                            raise MaterialDenied()
++                        path = batch.staged(path)
++                        if path != batch.incoming.joinpath(*parts):
++                            raise MaterialDenied()
++                identity = (kb.name, key, digest, path)
++                if identity not in refs:
++                    refs[identity] = Material.version(key, digest, kb=kb.name)
++            elif not is_local_endpoint(endpoint):
++                # 混合批次中缺失来源的节点不能借用同批其他文件的授权。
++                raise MaterialDenied()
++            else:
++                # 空作用域只能在本地处理。刷新配置后也不依赖旧客户端的本地判定。
++                return material_scope([], purpose="embedding")
++
++        def unchanged():
++            try:
++                return all(path.resolve(strict=True) == path and not path.is_symlink()
++                           and Material.file(path).sha256 == digest
++                           for _, _, digest, path in refs)
++            except (ValueError, RuntimeError, OSError):
++                return False
++
++        return material_scope(tuple(refs.values()), purpose="embedding", verify=unchanged)
++
+     def __call__(self, nodes, **kwargs):
++        with self._node_sources(nodes):
++            return self._embed_nodes(nodes, **kwargs)
++
++    async def acall(self, nodes, **kwargs):
++        with self._node_sources(nodes):
++            return await super().acall(nodes, **kwargs)
++
++    def _embed_nodes(self, nodes, **kwargs):
+         """Count provider batches across the full split-node set once."""
+         callback = _task_progress_callback.get() or self._progress_callback
+@@ -275,5 +348,5 @@
+     try:
+         client = get_embedding_client()
+-        result = await client.embed(["connectivity test"])
++        result = await client.embed(["connectivity test"], input_type="probe")
+         validated = validate_embedding_batch(
+             result,
+diff --git a/deeptutor/services/rag/pipelines/llamaindex/exercise_lookup.py b/deeptutor/services/rag/pipelines/llamaindex/exercise_lookup.py
+--- a/deeptutor/services/rag/pipelines/llamaindex/exercise_lookup.py
++++ b/deeptutor/services/rag/pipelines/llamaindex/exercise_lookup.py
+@@ -24,4 +24,6 @@
+ _CHAPTER = re.compile(r"第\s*([零〇一二两三四五六七八九十百\d]+)\s*章")
+ _START = re.compile(r"^\s*(?:(\d{1,3})\s*[-.]\s*(\d{1,3})[.、]?\s*|(\d{1,3})[.、]\s+)(?=\S)")
++_ANSWER = re.compile(r"^(?:参考)?(?:解析|答案|解答)\s*[: ]?\s*(\d{1,3})\s*[-.]\s*(\d{1,3})(?!\d|[.-]\d)")
++_FIGURE = re.compile(r"图\s*(\d{1,3})\s*[-.]\s*(\d{1,3})(?!\d|[.-]\d)")
+ _INTENT = re.compile(
+     r"习题|思考题|练习题|题干|题目|第.{0,8}题|解答|怎么做|怎么解|problem|exercise", re.I
+@@ -114,5 +116,5 @@
+             int(block["original_page"])
+             if block.get("original_page") is not None
+-            else int(block["page_idx"]) + 1
++            else int(block.get("page_idx", block.get("page_index"))) + 1
+         )
+     except (KeyError, TypeError, ValueError):
+@@ -135,4 +137,78 @@
+ 
+ 
++_SOLVE = re.compile(
++    r"计算(?!机)|算出|算一(?:下|算)|求(?:解|出|值|总|和|例题|习题|第)|"
++    r"(?:怎么|如何)(?:算|做|解)|多少|多久|几(?:个|枚|件|元|次|小时|分钟)|"
++    r"结果|数值|总额|答案|解答|解析|作答|解题|得数|求得|应付|推算"
++)
++_MISSING_INPUT = re.compile(
++    r"(?:未|没有|尚未)(?:给出?|提供|说明|标明|指定|告知)|缺少|尚缺|还需提供|条件不足|"
++    r"无法确定(?:唯一|具体)|数据不全|(?:数(?:量)?|速度|单价|距离|用量|参数|条件|费率|折扣)"
++    r"(?:暂|尚|仍)?(?:不(?:清楚|明确|详|明)|未知|未定|待定|无法确定)"
++)
++_COUNT = r"(?:\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千万]+)"
++_PER_UNIT = re.compile(r"每一?([组份件张箱盒台个辆盏套袋班排批车人位名本包桶层次节瓶捆])")
++
++
++def _missing_unit(text: str) -> str | None:
++    """从单位量提取尚缺的计数单位。题号以及「每一箱」本身不能充当箱数。"""
++    body = re.sub(r"(?:例题?|习题|第|图|式|解析)\d+(?:[.-]\d+)?", "", text)
++    unit = _PER_UNIT.search(body)
++    if not unit:
++        return None
++    measure = "[人位名]" if unit[1] in "人位名" else re.escape(unit[1])
++    if re.search(rf"(?<!每){_COUNT}{measure}|{measure}数(?:为|是)?{_COUNT}", body):
++        return None
++    return measure
++
++
++def missing_reason(
++    query: str, text: str, *, has_figure: bool, numbered: bool = False,
++) -> str | None:
++    """两条题号检索路径共用。只返回固定类别，原文不作提示指令。"""
++    if numbered and not has_figure:
++        from .visual_evidence import visual_gap
++
++        if reason := visual_gap(query, text, numbered=True):
++            return reason
++    query = re.sub(r"\s+", "", _normal(query))
++    text = re.sub(r"\s+", "", _normal(text))
++    solving = bool(_SOLVE.search(query))
++    if not numbered and not has_figure and (
++        re.search(r"配图|附图|题中图|原图|题目的图|题的图", query)
++        or (solving and re.search(r"(?:依据|参照|根据|由|从|如|见)(?:下|附)?图|图中", text))
++    ):
++        return "figure"
++    if re.search(r"原公式|题中(?:的)?公式|的公式|[、与和]公式", query) and not re.search(
++        r"[=＝≠≤≥∫∑∏√∞×÷^²³]|\\(?:frac|sqrt|sum|int|begin)|\$.+?\$", text
++    ):
++        return "formula"
++    # 查找位置、摘录题面时保留原始证据。求解不要求有标准答案，但必须有计算条件。
++    if not solving:
++        return None
++    if _MISSING_INPUT.search(text):
++        return "input"
++    # 可以享受的优惠未必已经实际使用，不能径直按优惠价计算。
++    if re.search(r"可(?:以|选择)?(?:抵扣|减免|使用.{0,8}券|享受.{0,8}优惠)", text) and not re.search(
++        r"(?:已经?|实际|未|没有|不|决定|选择)(?:使用|抵扣|用券|享受|减免)|自动(?:抵扣|减免)", text
++    ):
++        return "optional_discount"
++    if re.search(r"(?<!不)享受优惠|(?<!没)有优惠|享有折扣|可打折|享受折扣", text) and not re.search(
++        rf"{_COUNT}(?:折|%)|(?:优惠|减免|减|折扣为?){_COUNT}", text
++    ):
++        return "discount"
++    # 单位用量求合计时，题号、图号和单价均不能当作份数。
++    if re.search(
++        r"合计|总(?:数|量|价|额|共|计|金|费|功耗|[\u4e00-\u9fff]{1,3}数)|"
++        r"(?:一共|共[^,。?!]{0,6}(?:多少|几))|实际(?:支付|付款)|应付", text + query
++    ) and _missing_unit(text):
++        return "quantity"
++    return None
++
++
++def missing_component(query: str, text: str, *, has_figure: bool) -> bool:
++    return missing_reason(query, text, has_figure=has_figure) is not None
++
++
+ def collect_exercises(blocks: list[dict[str, Any]]) -> list[Exercise]:
+     """Join problem text, equations and tables within exercise sections."""
+@@ -142,4 +218,5 @@
+     current = None
+     exercises = []
++    numbers = {}
+     for ordinal, block in enumerate(blocks):
+         if not isinstance(block, dict) or block.get("type") in _SKIP:
+@@ -166,4 +243,7 @@
+         if not kind:
+             continue
++        if compact in {"答案与解析", "参考答案", "解析与答案"}:
++            current = None
++            continue
+         caption = re.fullmatch(r"(?:习题|思考题)\s*(\d+)\s*[-.]\s*(\d+)", normal)
+         if caption and block.get("type") != "image":
+@@ -183,5 +263,11 @@
+             if current is not None:
+                 labels = [(int(m[1]), int(m[2])) for m in _PAIR.finditer(normal)]
+-                if labels and (current.chapter, current.number) not in labels:
++                figures = {
++                    (int(m[1]), int(m[2])) for part in current.parts
++                    for m in _FIGURE.finditer(_normal(part))
++                }
++                if labels and (current.chapter, current.number) not in labels and not (
++                    _FIGURE.search(normal) and figures.intersection(labels)
++                ):
+                     if any(c == current.chapter and n > current.number for c, n in labels):
+                         current = None
+@@ -190,4 +276,7 @@
+                 if _page(block) is not None and _page(block) > 0:
+                     current.pages.add(_page(block))
++                    if text:
++                        current.parts.append(text)
++                        current.page_parts.setdefault(_page(block), []).append(text)
+                 else:
+                     current.unlocated = True
+@@ -202,11 +291,18 @@
+         # Some parsers put consecutive numbered problems in one text block.
+         pieces = (
+-            re.split(r"\n(?=\s*\d{1,3}(?:[-.]\d{1,3}[.、]?\s*|[.、]\s+)\S)", text)
++            re.split(
++                r"\n(?=\s*(?:(?:参考)?(?:解析|答案|解答)\s*[:： ]?\s*)?"
++                r"\d{1,3}(?:[-.]\d{1,3}[.、]?\s*|[.、]\s+)\S)", text
++            )
+             if block.get("type") == "text"
+             else [text]
+         )
+         for piece in pieces:
+-            match = _START.match(_normal(piece)) if block.get("type") == "text" else None
+-            if match:
++            normalized = _normal(piece).strip() if block.get("type") == "text" else ""
++            match = _START.match(normalized)
++            if answer := _ANSWER.match(normalized):
++                # 集中排列的多道解析必须按题号回接，不能追加到最后一道题。
++                current = numbers.get((int(answer[1]), int(answer[2]), kind))
++            elif match:
+                 c = int(match[1]) if match[1] else chapter
+                 n = int(match[2] or match[3])
+@@ -217,4 +313,6 @@
+                     current = Exercise(c, n, kind, ordinal)
+                     exercises.append(current)
++                    key = c, n, kind
++                    numbers[key] = None if key in numbers else current
+             if current is not None:
+                 current.parts.append(piece)
+@@ -228,7 +326,6 @@
+ 
+ 
+-@lru_cache(maxsize=32)
+ def _source_hash(path: str, mtime: int, size: int) -> str:
+-    # mtime and size invalidate the bounded cache when a source changes.
++    # 同路径且同大小、同修改时间的替换仍须重验文件，防止沿用旧解析。
+     return source_hash_from_path(Path(path))
+ 
+@@ -241,8 +338,8 @@
+ 
+ def _parse_for(
+-    source: Path, cache_root: Path, *, parser_signature: str | None = None
++    source: Path, cache_root: Path, *, parser_signature: str | None = None,
++    verified_digest: str | None = None,
+ ) -> Path | None:
+-    stat = source.stat()
+-    digest = _source_hash(str(source), stat.st_mtime_ns, stat.st_size)
++    digest = verified_digest[:16] if verified_digest else source_hash_from_path(source)
+     root = cache_root / digest[:2] / digest
+     manifests = sorted(
+@@ -305,5 +402,14 @@
+         ):
+             return {}
+-        pages[index + 1] = row
++        # 同一页的冲突记录无法证明可检索性，不能让目录顺序决定结果。
++        number = index + 1
++        if number in pages and pages[number] != row:
++            return {}
++        if any(
++            field in row and (type(row[field]) is not int or row[field] != expected)
++            for field, expected in (("page", number), ("page_count", page_count))
++        ):
++            return {}
++        pages[number] = row
+     if len({row["parser_signature"] for row in pages.values()}) != 1:
+         return {}
+@@ -325,9 +431,13 @@
+     Scoped calls additionally require the active index's page catalog and a
+     matching completed parser signature. Missing or unlocated evidence falls
+-    back to normal scoped retrieval; unscoped chat retains parse-only lookup.
++    back to normal scoped retrieval. Only standalone callers without a scope
++    or active index retain parse-only lookup.
+     No parse, index, embedding or settings files are created or modified.
+     """
+     keys, kind = requested_exercises(query)
+     if not keys:
++        return None
++    if re.search(r"例题?\s*\d", _normal(query)) and kind is None:
++        # 此解析器只收集习题和思考题。例题应回退到页级检索，防止误取同号习题。
+         return None
+     if len(keys) > MAX_QUESTIONS:
+@@ -342,12 +452,24 @@
+             "exercise_status": [],
+         }
+-    scoped = document_keys is not None
++    # 有活动索引时，整库检索也必须使用已发布的页身份。不能因为 raw 里有
++    # 新文件或旧解析缓存就绕过当前索引。无索引的独立解析工具保留旧接口。
++    scoped = document_keys is not None or storage_dir is not None
+     catalog = {}
+     if scoped:
+-        if not document_keys or storage_dir is None:
++        if storage_dir is None:
+             return None
+         try:
+             catalog = json.loads((storage_dir / "source_pages.json").read_text(encoding="utf-8"))
+-            if not isinstance(catalog, dict):
++            if not isinstance(catalog, dict) or not isinstance(catalog.get("pages"), list):
++                return None
++            if document_keys is None:
++                document_keys = list(dict.fromkeys(
++                    row["document_key"] for row in catalog["pages"]
++                    if isinstance(row, dict) and isinstance(row.get("document_key"), str)
++                ))
++            if not document_keys or any(
++                not key or Path(key).is_absolute() or ".." in Path(key).parts
++                for key in document_keys
++            ):
+                 return None
+         except (OSError, ValueError):
+@@ -365,5 +487,5 @@
+                 return None
+             continue
+-        if not source.resolve().is_relative_to(raw.resolve()):
++        if source.resolve() != raw.resolve() / source.relative_to(raw):
+             if scoped:
+                 return None
+@@ -380,4 +502,5 @@
+                 cache_root,
+                 parser_signature=next(iter(pages.values()))["parser_signature"] if scoped else None,
++                verified_digest=next(iter(pages.values()))["source_digest"] if scoped else None,
+             )
+             if parsed is None:
+@@ -428,4 +551,12 @@
+             page_label = ", ".join(map(str, pages)) or "未知"
+             text = "\n\n".join(exercise.parts)
++            answer_missing = re.search(r"答案|解析|解答", query) and not re.search(
++                r"(?m)^\s*[【\[]*(?:参考)?(?:答案|解析|解答|解)(?:[:：】\]\s]|\d|$)", _normal(text)
++            )
++            reason = missing_reason(query, text, has_figure=exercise.images)
++            if status == "found" and (answer_missing or reason):
++                statuses[-1]["status"] = "incomplete"
++                if reason:
++                    statuses[-1]["missing_reason"] = reason
+             title = f"{source.name}｜{exercise.kind} {label}｜PDF页 {page_label}"
+             note = (
+diff --git a/deeptutor/services/rag/pipelines/llamaindex/pipeline.py b/deeptutor/services/rag/pipelines/llamaindex/pipeline.py
+--- a/deeptutor/services/rag/pipelines/llamaindex/pipeline.py
++++ b/deeptutor/services/rag/pipelines/llamaindex/pipeline.py
+@@ -386,4 +386,13 @@
+             _notify_indexed_files(documents, kwargs.get("indexed_file_callback"))
+ 
++            if run and run.action == "rebuild":
++                from deeptutor.services.rag.upload_snapshot import archive_interrupted_uploads
++
++                try:
++                    archived = await asyncio.to_thread(archive_interrupted_uploads, kb_dir, documents)
++                    if archived:
++                        self.logger.info("已将 %d 份中断上传备份移入知识库 .recovery。", archived)
++                except Exception:
++                    self.logger.warning("上传备份原样保留，未影响已完成的索引。")
+             self.logger.info(f"KB '{kb_name}' initialized successfully with LlamaIndex")
+             return True
+@@ -416,22 +425,29 @@
+             return self._nodes_to_result(query, [])
+         exact_request = bool(requested_exercises(query)[0])
+-        if exact_request and document_keys is None:
+-            kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
+-            try:
+-                exact = await asyncio.to_thread(
+-                    lookup_exercises, query, kb_dir, Path(self.kb_base_dir).parent / "parse_cache"
+-                )
+-            except Exception:
+-                self.logger.exception("Exercise lookup unavailable; using normal retrieval")
+-            else:
+-                if exact is not None:
+-                    return exact
+-        await self._configure_settings_async()
+-        self.logger.info(f"Searching KB '{kb_name}' with query: {query[:50]}...")
+-
+         kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
+         signature = self._current_signature()
+         storage_dir = resolve_storage_dir_for_read(kb_dir, signature)
+-
++        if exact_request:
++            try:
++                # 有活动索引时即使整库检索也绑定该版页目录。只有从未建索引的
++                # 旧库才保留原有只读解析缓存查询，不混用其他模型的活动版本。
++                if storage_dir is not None or (
++                    document_keys is None and not list_kb_versions(kb_dir)
++                ):
++                    exact = await asyncio.to_thread(
++                        lookup_exercises,
++                        query,
++                        kb_dir,
++                        Path(self.kb_base_dir).parent / "parse_cache",
++                        document_keys=document_keys,
++                        storage_dir=storage_dir,
++                    )
++                    if exact is not None:
++                        return exact
++            except Exception:
++                self.logger.exception("Exercise lookup unavailable; using normal retrieval")
++
++        await self._configure_settings_async()
++        self.logger.info(f"Searching KB '{kb_name}' with query: {query[:50]}...")
+         if storage_dir is None or not (storage_dir / "docstore.json").exists():
+             self.logger.warning(
+@@ -451,25 +467,19 @@
+             }
+ 
+-        if exact_request and document_keys is not None:
+-            try:
+-                exact = await asyncio.to_thread(
+-                    lookup_exercises,
+-                    query,
+-                    kb_dir,
+-                    Path(self.kb_base_dir).parent / "parse_cache",
+-                    document_keys=document_keys,
+-                    storage_dir=storage_dir,
+-                )
+-            except Exception:
+-                self.logger.exception(
+-                    "Scoped exercise evidence unavailable; using normal retrieval"
+-                )
+-            else:
+-                if exact is not None and exact.get("sources"):
+-                    return exact
+-
+         embedding_mismatch_warning = self._embedding_mismatch_warning(kb_name)
+ 
+         try:
++            # 单份试卷按当前版本的题型与题号先定位。多个同号候选不能靠向量分数定夺。
++            if (document_keys and len(document_keys) == 1
++                    and document_keys[0].lower().endswith(".pdf")):
++                from .quiz_lookup import lookup_quiz
++
++                quiz = await asyncio.to_thread(
++                    lookup_quiz, kwargs.get("quiz_query", query), kb_dir, storage_dir,
++                    document_keys[0], kwargs.get("question_page"),
++                )
++                if quiz is not None:
++                    return quiz
++
+             loop = asyncio.get_running_loop()
+             top_k = kwargs.get("top_k") or default_top_k()
+@@ -481,18 +491,43 @@
+                 else {}
+             )
+-            nodes = await loop.run_in_executor(
++            from .current_evidence import current_hits
++
++            def retrieve_current():
++                # 一次检索适当多取候选，给过期页、扫描占位和重复副本留出空间。
++                candidates = storage.retrieve_nodes(
++                    storage_dir,
++                    query,
++                    top_k=max(top_k, min(64, max(12, top_k * 3))),
++                    **scope_kwargs,
++                )
++                return current_hits(
++                    candidates, kb_dir / "raw", storage_dir, query, top_k, document_keys
++                )
++
++            nodes, stale = await loop.run_in_executor(
+                 None,
+                 copy_context().run,
+-                lambda: storage.retrieve_nodes(
+-                    storage_dir,
+-                    query,
+-                    top_k=top_k,
+-                    **scope_kwargs,
+-                ),
+-            )
+-
++                retrieve_current,
++            )
++
++            from .exercise_spans import exercise_intent
++
++            if not exercise_intent(query):
++                from .evidence_quality import select_passages
++
++                nodes = await asyncio.to_thread(
++                    select_passages, query, nodes, storage_dir=storage_dir, raw_root=kb_dir / "raw",
++                    document_keys=document_keys, top_k=top_k,
++                )
+             result = self._nodes_to_result(query, nodes)
+-            if embedding_mismatch_warning:
+-                result["warning"] = embedding_mismatch_warning
++            if not nodes:
++                result["evidence_status"] = "insufficient"
++            warnings = [embedding_mismatch_warning]
++            if stale:
++                warnings.append("已排除缺失或版本无法核实的资料，请检查原件并重建索引。")
++                if not nodes:
++                    result["needs_reindex"] = True
++            if any(warnings):
++                result["warning"] = " ".join(filter(None, warnings))
+             return result
+ 
+@@ -552,4 +587,7 @@
+                             "visual_status": meta.get("visual_status", "unknown"),
+                             "evidence_text": node.node.text[:6000],
++                            "requires_page_review": bool(meta.get("requires_page_review")),
++                            "exercise_incomplete": bool(meta.get("exercise_incomplete")),
++                            **({"missing_reason": meta["missing_reason"]} if meta.get("missing_reason") else {}),
+                         }
+                         if meta.get("document_key")
+@@ -594,11 +632,16 @@
+             await self._verify_embedding_connectivity()
+ 
++            from deeptutor.services.rag.upload_snapshot import current_upload
++
++            batch = current_upload(kb_dir)
+             visual_candidates = []
+             documents = await self.document_loader.load(
+-                file_paths,
++                [str(batch.staged(Path(f))) for f in file_paths] if batch else file_paths,
+                 image_progress_callback=image_progress_callback,
+-                kb_dir=kb_dir,
++                kb_dir=batch.temp if batch else kb_dir,
+                 visual_candidates=visual_candidates,
+             )
++            if batch:
++                batch.remap(documents)
+             if not documents:
+                 self.logger.warning("No valid documents to add")
+@@ -607,5 +650,6 @@
+                 return False
+ 
+-            await _publish_visual_assets(kb_dir, visual_candidates)
++            if not batch:
++                await _publish_visual_assets(kb_dir, visual_candidates)
+             if plan.existing_storage is not None:
+                 self.logger.info(f"Loading existing index from {plan.existing_storage}...")
+@@ -657,4 +701,5 @@
+                 signature,
+                 documents,
++                upload=batch,
+                 inherited_inference=inherited,
+                 can_promote_signature=kwargs.get("on_embedding_dimension") is not None,
+@@ -662,4 +707,14 @@
+                 prepare_inference_publication=kwargs.get("prepare_inference_publication"),
+             )
++            if batch:
++                try:
++                    keys = {
++                        doc.metadata["document_key"]
++                        for doc in documents if doc.metadata.get("document_key")
++                    }
++                    await _publish_visual_assets(kb_dir, visual_candidates, source_paths=keys)
++                    await asyncio.to_thread(batch.publish_coverage, documents)
++                except Exception:
++                    self.logger.exception("Replacement indexed but visual assets need refresh")
+             if dimension and (callback := kwargs.get("on_embedding_dimension")):
+                 callback(dimension)
+@@ -686,4 +741,5 @@
+         documents,
+         *,
++        upload=None,
+         inherited_inference=False,
+         can_promote_signature=False,
+@@ -712,39 +768,45 @@
+         ):
+             raise ValueError("Persisted index width differs from the inferred embedding dimension.")
+-        if signature is not None:
+-            inference_token = signature.recovery_token
+-            observed_dimension = None
+-            if inferred and signature.dimension == 0 and not can_promote_signature:
+-                # Direct callers without a catalog binding cannot commit a
+-                # new signature. Preserve their readable zero signature.
+-                observed_dimension = dimension
+-                inferred = False
+-            if inferred:
+-                if (
+-                    prepare_inference_publication is not None
+-                    and signature.dimension == 0
+-                    and find_matching_version(kb_dir, signature) is None
+-                ):
+-                    inference_token = prepare_inference_publication()
+-                signature = replace(signature, dimension=dimension)
+-            write_version_meta(
+-                kb_dir,
+-                signature,
+-                storage_dir=storage_dir,
+-                inferred_dimension=inferred,
+-                inferred_from_version=inferred_from_version,
+-                inference_token=inference_token,
+-                observed_dimension=observed_dimension,
+-            )
+-        else:
+-            atomic_write_json(
+-                storage_dir / "meta.json",
+-                {
+-                    "version": storage_dir.name,
+-                    "provider": "llamaindex",
+-                    "state": "published",
+-                    "readiness_verified": True,
+-                },
+-            )
++        from contextlib import nullcontext
++
++        backup = await asyncio.to_thread(upload.prepare_commit, documents) if upload else None
++        if run and upload:
++            run.check()
++        with upload.commit(backup) if upload else nullcontext():
++            if signature is not None:
++                inference_token = signature.recovery_token
++                observed_dimension = None
++                if inferred and signature.dimension == 0 and not can_promote_signature:
++                    # Direct callers without a catalog binding cannot commit a
++                    # new signature. Preserve their readable zero signature.
++                    observed_dimension = dimension
++                    inferred = False
++                if inferred:
++                    if (
++                        prepare_inference_publication is not None
++                        and signature.dimension == 0
++                        and find_matching_version(kb_dir, signature) is None
++                    ):
++                        inference_token = prepare_inference_publication()
++                    signature = replace(signature, dimension=dimension)
++                write_version_meta(
++                    kb_dir,
++                    signature,
++                    storage_dir=storage_dir,
++                    inferred_dimension=inferred,
++                    inferred_from_version=inferred_from_version,
++                    inference_token=inference_token,
++                    observed_dimension=observed_dimension,
++                )
++            else:
++                atomic_write_json(
++                    storage_dir / "meta.json",
++                    {
++                        "version": storage_dir.name,
++                        "provider": "llamaindex",
++                        "state": "published",
++                        "readiness_verified": True,
++                    },
++                )
+         if run:
+             run.data["usable_version"] = storage_dir.name
+diff --git a/deeptutor/services/rag/pipelines/llamaindex/retrievers.py b/deeptutor/services/rag/pipelines/llamaindex/retrievers.py
+--- a/deeptutor/services/rag/pipelines/llamaindex/retrievers.py
++++ b/deeptutor/services/rag/pipelines/llamaindex/retrievers.py
+@@ -35,5 +35,13 @@
+ # Split word runs before adjacent dotted numbers, retaining single-character terms.
+ # Check for an identifier only at the start of a digit run to avoid quadratic scans.
+-BM25_TOKEN_PATTERN = r"(?u)\b[vV]\d+(?:\.\d+)+|\d+(?:\.\d+)+|(?:(?!(?<!\d)\d+\.\d)\w)+"
++# 中文连续串按重叠双字切分，单个汉字独立保留。bm25s 和持久化索引都用
++# re.findall，捕获组取两个汉字而正文只前进一个，英文词和完整编号照常前进。
++_HAN = r"[\u3400-\u4dbf\u4e00-\u9fff]"
++_NUMBER = r"\b[vV]\d+(?:\.\d+)+|\d+(?:\.\d+)+"
++_WORD = rf"(?:(?!{_HAN})(?!(?<!\d)\d+\.\d)\w)+"
++BM25_TOKEN_PATTERN = (
++    rf"(?u)(?=({_NUMBER}|{_HAN}{{2}}|(?<!{_HAN}){_HAN}|{_WORD}))"
++    rf"(?:{_NUMBER}|{_HAN}|{_WORD})"
++)
+ 
+ 
+@@ -41,6 +49,5 @@
+     """Pass on only BM25 hits that matched a query term (score > 0).
+ 
+-    When no query term matches (e.g. a Japanese or Chinese query, which the
+-    whitespace tokenizer keeps as one long token) BM25 still returns top-k
++    When no query term matches, BM25 still returns top-k
+     nodes at score 0, and reciprocal-rank fusion ranks them like real hits.
+     """
+@@ -387,11 +394,7 @@
+     raw_resolved = raw_root.resolve() if raw_root is not None else None
+ 
+-    def node_in_scope(node: Any) -> bool:
+-        metadata = getattr(node, "metadata", None)
+-        metadata = metadata if isinstance(metadata, dict) else {}
+-        key = metadata.get("document_key")
+-        if isinstance(key, str) and _scope_key(key) in keys:
+-            return True
+-        file_path = str(metadata.get("file_path") or "")
++    # 旧索引同一文件的每页都带有相同路径，本次构建只需解析一次。
++    @lru_cache(maxsize=512)
++    def legacy_path_matches(file_path: str) -> bool:
+         if not file_path:
+             return False
+@@ -402,9 +405,38 @@
+         try:
+             relative = Path(file_path).resolve().relative_to(raw_resolved)
+-        except (OSError, ValueError):
++        except (OSError, ValueError, RuntimeError):
+             return False
+         return _scope_key(relative.as_posix()) in keys
+ 
+-    return node_in_scope
++    def matches(metadata: dict) -> bool:
++        key = metadata.get("document_key")
++        # 已有资料标识时，以它为准。不能因路径重用而把另一资料纳入候选。
++        if key:
++            return isinstance(key, str) and _scope_key(key) in keys
++        return legacy_path_matches(str(metadata.get("file_path") or ""))
++
++    return matches
++
++
++def _scope_documents(index: Any, matches: Callable) -> dict[str, Any]:
++    """只反序列化范围内的节点，保留原有顺序。小库和其他存储走通用接口。"""
++    from llama_index.core.constants import DATA_KEY
++    from llama_index.core.storage.docstore import SimpleDocumentStore
++
++    store = index.docstore
++    if isinstance(store, SimpleDocumentStore) and len(index.index_struct.nodes_dict) >= 256:
++        # SimpleDocumentStore.to_dict() 浅拷贝集合目录，不会复制节点正文。
++        # 只读元数据用于预筛；旧格式、未识别格式交给 LlamaIndex 解码。
++        rows = store.to_dict().get(getattr(store, "_node_collection", None))
++        if isinstance(rows, dict):
++            ids = []
++            for node_id, row in rows.items():
++                data = row.get(DATA_KEY) or {}
++                meta = data.get("metadata")
++                if not isinstance(meta, dict) or "extra_info" in data or matches(meta):
++                    ids.append(node_id)
++            selected = store.get_nodes(ids)
++            return {node.node_id: node for node in selected if matches(node.metadata)}
++    return {key: node for key, node in store.docs.items() if matches(node.metadata)}
+ 
+ 
+@@ -435,6 +467,5 @@
+ 
+     in_scope = _scope_matcher(document_keys, Path(raw_root) if raw_root else None)
+-    # .docs reconstructs all nodes on every access; never call it per vector.
+-    documents = index.docstore.docs
++    documents = _scope_documents(index, in_scope)
+     store = index.vector_store
+     data = getattr(getattr(store, "data", None), "embedding_dict", None)
+@@ -446,5 +477,5 @@
+             node_id: faiss_index.reconstruct(int(vector_id)).tolist()
+             for vector_id, node_id in index.index_struct.nodes_dict.items()
+-            if in_scope(documents[node_id])
++            if node_id in documents
+         }
+     else:
+@@ -453,6 +484,5 @@
+     for node in documents.values():
+         if (
+-            not in_scope(node)
+-            or node.metadata.get("page_status") not in (None, "searchable")
++            node.metadata.get("page_status") not in (None, "searchable")
+             or node.node_id not in by_node
+         ):
+diff --git a/deeptutor/services/rag/pipelines/llamaindex/storage.py b/deeptutor/services/rag/pipelines/llamaindex/storage.py
+--- a/deeptutor/services/rag/pipelines/llamaindex/storage.py
++++ b/deeptutor/services/rag/pipelines/llamaindex/storage.py
+@@ -527,8 +527,93 @@
+ 
+ 
++def has_outdated_sources(storage_dir: Path, raw: Path) -> bool:
++    """Check the active docstore, not just its (possibly newer) page catalog."""
++    from deeptutor.services.rag.source_pages import source_digest
++
++    docstore = storage_dir / "docstore.json"
++    if not docstore.is_file():
++        return False
++    records = json.loads(docstore.read_bytes()).get("docstore/data", {})
++    hashes: dict[str, str] = {}
++    for row in records.values():
++        data = row.get("__data__", {})
++        if isinstance(data, str):
++            data = json.loads(data)
++        meta = data.get("metadata", {})
++        key = _source_key(meta, raw)
++        if not key:
++            continue
++        expected = meta.get("source_digest") or meta.get("source_document_id")
++        if key not in hashes:
++            path = (raw / key).resolve()
++            if not path.is_relative_to(raw.resolve()) or not path.is_file():
++                return True
++            hashes[key] = source_digest(path)
++        if not expected or expected != hashes[key]:
++            return True
++    return False
++
++
++def _source_key(meta: dict, raw: Path) -> str | None:
++    key = meta.get("document_key")
++    if key:
++        return Path(key).as_posix()
++    if meta.get("file_path"):
++        try:
++            return Path(meta["file_path"]).relative_to(raw).as_posix()
++        except ValueError:
++            pass
++    return None
++
++
++def _replace_sources(index, raw: Path, documents: list[Any]):
++    """Repack retained vectors locally. FAISS row IDs must follow the new docstore."""
++    changed = {key for doc in documents if (key := _source_key(doc.metadata, raw))}
++    removed = set()
++    nodes = index.docstore.docs
++    for node in nodes.values():
++        key = _source_key(node.metadata, raw)
++        # 临时不可访问不等于已删除。只替换本批次的文件，显式删除另行清理。
++        if key and key in changed:
++            removed.add(key)
++    if not removed:
++        return index, removed
++
++    from .embedding_adapter import current_embedding
++
++    kept = []
++    store = index.vector_store
++    faiss = getattr(store, "client", None)
++    for vector_id, node_id in index.index_struct.nodes_dict.items():
++        node = nodes[node_id]
++        if _source_key(node.metadata, raw) in removed:
++            continue
++        if hasattr(faiss, "reconstruct"):
++            node.embedding = faiss.reconstruct(int(vector_id)).tolist()
++        else:
++            node.embedding = store.get(vector_id)
++        if not node.embedding:
++            raise ValueError("Cannot retain a node without its original vector")
++        kept.append(node)
++    kept.extend(ingestion.documents_to_nodes(documents))
++    if not kept:
++        raise ValueError("Empty replacement index")
++    context = vector_store.storage_context_for_nodes(kept, vector_index_config_from_settings())
++    rebuilt = VectorStoreIndex(
++        nodes=kept, storage_context=context, embed_model=current_embedding(),
++        show_progress=should_show_progress(),
++    )
++    return rebuilt, removed
++
++
+ def insert_documents(existing_storage: Path, storage_dir: Path, documents: list[Any]) -> int:
+     index = vector_store.load_index(existing_storage)
+     _validate_persisted_embeddings(index, existing_storage)
+-    if hasattr(index, "insert_nodes"):
++    removed: set[str] = set()
++    if hasattr(index, "index_struct") and getattr(index, "docstore", None):
++        index, removed = _replace_sources(index, storage_dir.parent / "raw", documents)
++    if removed:
++        count = len(documents)
++    elif hasattr(index, "insert_nodes"):
+         count = ingestion.insert_documents_into_index(index, documents)
+     else:
+@@ -542,5 +627,11 @@
+ 
+     if existing_storage != storage_dir and (existing_storage / "source_pages.json").is_file():
+-        shutil.copy2(existing_storage / "source_pages.json", storage_dir / "source_pages.json")
++        source_pages = existing_storage / "source_pages.json"
++        if removed:
++            pages = json.loads(source_pages.read_text(encoding="utf-8"))
++            pages["pages"] = [p for p in pages["pages"] if p.get("document_key") not in removed]
++            atomic_write_json(storage_dir / "source_pages.json", pages)
++        else:
++            shutil.copy2(source_pages, storage_dir / "source_pages.json")
+     persist_page_catalog(documents, storage_dir)
+     return count
+@@ -752,4 +843,7 @@
+ ) -> list[Any]:
+     index = _cached_index(Path(storage_dir))
++    if getattr(getattr(index, "index_struct", None), "nodes_dict", None) == {}:
++        # 最后一份资料已删除。保留空索引接受增量上传，不再向量化空库查询。
++        return []
+     if document_keys is None:
+         return retrievers.retrieve_nodes(index, Path(storage_dir), query, top_k=top_k)
+diff --git a/deeptutor/services/rag/service.py b/deeptutor/services/rag/service.py
+--- a/deeptutor/services/rag/service.py
++++ b/deeptutor/services/rag/service.py
+@@ -168,7 +168,11 @@
+         # override, and returns ``(original, None)`` when the layer is off, so
+         # provenance is only attached when a rewrite actually ran.
++        from deeptutor.services.embedding.config import using_local_terms
+         from deeptutor.services.rag.query_rewrite import maybe_rewrite
+ 
+-        effective_query, rewrite_outcome = await maybe_rewrite(query, rewrite=rewrite)
++        # 本机关键词检索不将查询另发给改写模型。
++        effective_query, rewrite_outcome = await maybe_rewrite(
++            query, rewrite=False if using_local_terms() else rewrite
++        )
+         if rewrite_outcome is not None:
+             await self._emit_tool_event(
+diff --git a/deeptutor/services/rag/smart_retriever.py b/deeptutor/services/rag/smart_retriever.py
+--- a/deeptutor/services/rag/smart_retriever.py
++++ b/deeptutor/services/rag/smart_retriever.py
+@@ -27,4 +27,16 @@
+         max_queries: int = 3,
+     ) -> Dict[str, Any]:
++        from contextlib import ExitStack
++        from deeptutor.services.session.material_context import bind_documents, collect_documents
++
++        # Standalone retrieval may run outside a session. Its synthesis prompt includes
++        # material, so establish a source scope before both rewriting and aggregation.
++        payload = {"knowledge_bases": [kb_name]}
++        documents = await asyncio.to_thread(collect_documents, payload, chat=False)
++        with ExitStack() as scope:
++            bind_documents(scope, documents, payload)
++            return await self._retrieve(context, kb_name, query_hints, max_queries)
++
++    async def _retrieve(self, context, kb_name, query_hints, max_queries):
+         queries = query_hints if query_hints else await self._generate_queries(context, max_queries)
+         results = await asyncio.gather(
+diff --git a/deeptutor/services/rag/source_pages.py b/deeptutor/services/rag/source_pages.py
+--- a/deeptutor/services/rag/source_pages.py
++++ b/deeptutor/services/rag/source_pages.py
+@@ -92,4 +92,12 @@
+ 
+ 
++def original_url(kb_name: str, document_key: str, digest: str, page: int) -> str:
++    """版本信息放在查询串中。浏览器不会把 #page 片段发给后端。"""
++    return (
++        f"/api/knowledge-bases/{quote(kb_name, safe='')}/files/"
++        f"{quote(document_key, safe='/')}?{urlencode({'source_hash': digest})}#page={page}"
++    )
++
++
+ def public_source(ref: SourceRef) -> dict[str, Any]:
+     return {
+@@ -99,8 +107,5 @@
+         "source": ref.document_key,
+         "page": ref.page_index + 1,
+-        "url": (
+-            f"/api/knowledge-bases/{quote(ref.kb_ref, safe='')}/files/"
+-            f"{quote(ref.document_key, safe='/')}#page={ref.page_index + 1}"
+-        ),
++        "url": original_url(ref.kb_ref, ref.document_key, ref.source_digest, ref.page_index + 1),
+         "preview_url": preview_url(ref),
+         "source_ref": ref.model_dump(),
+@@ -243,9 +248,15 @@
+ 
+ def persist_page_catalog(documents: list[Any], storage_dir: Path) -> None:
+-    pages = []
++    by_page = {}
+     for document in documents:
+         meta = getattr(document, "metadata", {})
+         if meta.get("source_schema_version") == SOURCE_SCHEMA_VERSION and "page_index" in meta:
+-            pages.append({k: v for k, v in meta.items() if k != "file_path"})
++            row = {k: v for k, v in meta.items() if k != "file_path"}
++            key = (row["document_key"], row["page_index"])
++            # 写入前合并相同记录。若有歧义，保留原有目录供旧版本继续使用。
++            if key in by_page and by_page[key] != row:
++                raise SourcePageError("同一份 PDF 的同一页有冲突记录，请核对后重新建立索引。")
++            by_page[key] = row
++    pages = list(by_page.values())
+     if not pages:
+         return
+diff --git a/deeptutor/services/rag/source_visuals.py b/deeptutor/services/rag/source_visuals.py
+--- a/deeptutor/services/rag/source_visuals.py
++++ b/deeptutor/services/rag/source_visuals.py
+@@ -23,5 +23,6 @@
+ 
+ _FIGURE = re.compile(r"(?:fig(?:ure)?\.?|图|圖|table|表)\s*([0-9]+(?:[.\-][0-9]+)*[a-z]?)", re.I)
+-_PAGE = re.compile(r"(?:page|p\.|第)\s*(\d+)\s*(?:页|頁)?", re.I)
++# 中文题号与页码均以“第”起头，只有显式页码才走 PDF 原页读取。
++_PAGE = re.compile(r"第\s*(\d+)\s*[页頁]|(?<![a-z])(?:page|p\.)\s*(\d+)(?!\d)", re.I)
+ 
+ 
+@@ -29,5 +30,5 @@
+     """Return the first page reference recognized by visual inspection."""
+     match = _PAGE.search(text)
+-    return int(match.group(1)) if match else None
++    return int(match.group(1) or match.group(2)) if match else None
+ 
+ 
+@@ -103,6 +104,7 @@
+             if document.needs_pass:
+                 raise ValueError("PDF is encrypted; provide an unlocked source.")
+-            if not 1 <= page <= len(document):
+-                raise ValueError(f"Page must be between 1 and {len(document)}.")
++            page_count = len(document)
++            if not 1 <= page <= page_count:
++                raise ValueError(f"Page must be between 1 and {page_count}.")
+             sheet = document[page - 1]
+             clip = sheet.rect
+@@ -148,4 +150,5 @@
+         "source_document_id": digest,
+         "page_number": page,
++        "page_count": page_count,
+         "region": region,
+         "mime_type": mime,
+@@ -160,4 +163,5 @@
+ 
+ def source_url(kb_name: str, record: dict[str, Any], *, image: bool = False) -> str:
++    from deeptutor.services.rag.source_pages import original_url
+     from deeptutor.services.workspace.context import workspace_url
+ 
+@@ -175,5 +179,7 @@
+         return workspace_url(f"{base}/source-page?{urlencode(query)}")
+     return workspace_url(
+-        f"{base}/files/{quote(record['source_path'], safe='/')}#page={record.get('page_number') or 1}"
++        original_url(
++            kb_name, record["source_path"], record["source_document_id"], record.get("page_number") or 1
++        )
+     )
+ 
+@@ -435,4 +441,13 @@
+                 "file_name": record["source_path"],
+                 "page": record.get("page_number"),
++                **(
++                    {
++                        "document_key": record["source_path"],
++                        "source_digest": record["source_document_id"],
++                        "page_index": record["page_number"] - 1,
++                    }
++                    if record.get("kind") == "source_page" and record.get("page_number")
++                    else {}
++                ),
+                 "url": location,
+                 "visual_asset_id": record.get("asset_id"),
+diff --git a/requirements/modules/knowledge.txt b/requirements/modules/knowledge.txt
+--- a/requirements/modules/knowledge.txt
++++ b/requirements/modules/knowledge.txt
+@@ -9,3 +9,4 @@
+ faiss-cpu>=1.8.0,<2.0.0; python_version < '3.14'
+ faiss-cpu>=1.12.0,<2.0.0; python_version >= '3.14'
++matplotlib>=3.9,<3.11
+ numpy>=1.24.0,<3.0.0
