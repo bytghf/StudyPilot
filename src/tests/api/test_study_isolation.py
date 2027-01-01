@@ -56,6 +56,8 @@ class Isolation(unittest.IsolatedAsyncioTestCase):
 
     async def test_no_cli_or_account_discovery(self):
         from deeptutor.services.subagent import registry, models, codex
+        from deeptutor.services.codex_auth.service import get_codex_oauth_service, deliver_codex_oauth_callback
+        from deeptutor.services.codex_auth import CodexAuthError
         from deeptutor.services.search.source_filter import resolve_moderation_api_key
         with (patch("subprocess.Popen", side_effect=AssertionError),
               patch("asyncio.create_subprocess_exec", side_effect=AssertionError),
@@ -67,6 +69,10 @@ class Isolation(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await models.sync_backend_options("codex")
             self.assertEqual(resolve_moderation_api_key(), "")
+            with self.assertRaises(CodexAuthError):
+                get_codex_oauth_service()
+            with self.assertRaises(CodexAuthError):
+                await deliver_codex_oauth_callback(None, None, None)
 
     async def test_never_use_another_instance_or_environment(self):
         # A decryptable key is present nearby, in a different installation.

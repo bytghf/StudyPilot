@@ -67,6 +67,8 @@ def checked(path: Path):
 
 def safe_name(name):
     return (isinstance(name, str) and name and not name.startswith(".")
+            and not name.lower().endswith((".dpapi", ".pem", ".pfx", ".key", ".token", ".secret"))
+            and name.lower() not in ("auth.json", "model_catalog.json")
             and name == name.rstrip(" .") and not re.search(r'[\\/:*?"<>|\x00-\x1f]', name)
             and not re.match(r"(?i)^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)", name)
             and not re.search(r"(?i)^(?:\.?env|credentials?|secrets?|api[_-]?key|tokens?|passwords?)(?:[._-]|$)", name))

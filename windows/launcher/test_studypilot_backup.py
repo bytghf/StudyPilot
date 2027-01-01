@@ -54,6 +54,8 @@ class SnapshotTest(unittest.TestCase):
                 "user/workspace/chat/attachments/old/a.png",
             ]
             ignored = ["system/user-secrets/key.json", "user/settings/default.yaml", ".env",
+                       "user/workspace/book/book_test/assets/deepseek.dpapi",
+                       "user/workspace/book/book_test/assets/auth.json",
                        "user/logs/file.txt", "knowledge_bases/mock/raw/.env",
                        "user/workspaces/ws_example/settings/configuration.json",
                        "user/workspace/notebook/credentials.json"]

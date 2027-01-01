@@ -120,3 +120,102 @@ diff --git a/web/tests/backend-runtime-config.test.ts b/web/tests/backend-runtim
 -  assert.equal(resolveBackendApiBase({}), "http://127.0.0.1:8001");
 +  assert.equal(resolveBackendApiBase({}), "http://127.0.0.1:8002");
  });
+diff --git a/deeptutor_cli/main.py b/deeptutor_cli/main.py
+--- a/deeptutor_cli/main.py
++++ b/deeptutor_cli/main.py
+@@ -19,7 +19,6 @@
+ from .init_cmd import register as register_init
+ from .module import register as register_module
+ from .plugin import register as register_plugin
+-from .provider_cmd import register as register_provider
+ from .session_cmd import register as register_session
+ from .skill import register as register_skill
+ from .workspace_cmd import register as register_workspace
+@@ -39,7 +38,6 @@
+ plugin_app = typer.Typer(help="List plugins.")
+ config_app = typer.Typer(help="Inspect and apply configuration.")
+ session_app = typer.Typer(help="Manage shared sessions.")
+-provider_app = typer.Typer(help="Manage provider OAuth login.")
+ workspace_app = typer.Typer(help="Manage the user content workspace.")
+ 
+ app.add_typer(chat_app, name="chat")
+@@ -48,7 +46,6 @@
+ app.add_typer(plugin_app, name="plugin")
+ app.add_typer(config_app, name="config")
+ app.add_typer(session_app, name="session")
+-app.add_typer(provider_app, name="provider")
+ app.add_typer(workspace_app, name="workspace")
+ 
+ register_chat(chat_app)
+@@ -56,7 +53,6 @@
+ register_plugin(plugin_app)
+ register_config(config_app)
+ register_session(session_app)
+-register_provider(provider_app)
+ register_workspace(workspace_app)
+ for owner, module in manifests().items():
+     if not module_enabled(owner):
+diff --git a/deeptutor/services/codex_auth/service.py b/deeptutor/services/codex_auth/service.py
+--- a/deeptutor/services/codex_auth/service.py
++++ b/deeptutor/services/codex_auth/service.py
+@@ -1404,23 +1404,7 @@
+ 
+ 
+ def get_codex_oauth_service() -> CodexOAuthService:
+-    secrets_root = _codex_secrets_root()
+-    key = str(secrets_root)
+-    service = _SERVICE_INSTANCES.get(key)
+-    if service is None:
+-        callback_forward_port = load_system_settings()["frontend_port"]
+-        store = CodexCredentialStore(secrets_root)
+-        http = httpx.AsyncClient(timeout=30)
+-        catalog = CodexModelCatalog(store, http=http)
+-        service = CodexOAuthService(
+-            store,
+-            catalog,
+-            _owner_model_catalog_service(),
+-            oauth_client=CodexOAuthClient(http),
+-            callback_forward_port=callback_forward_port,
+-        )
+-        _SERVICE_INSTANCES[key] = service
+-    return service
++    raise CodexAuthError("disabled", "Account login is disabled in StudyPilot.", 403)
+ 
+ 
+ async def deliver_codex_oauth_callback(
+@@ -1428,34 +1412,7 @@
+     state: str | None,
+     error: str | None,
+ ) -> None:
+-    """Hand a browser OAuth callback to whichever login is awaiting it.
+-
+-    The browser reaches ``/auth/callback`` on its own loopback address — the
+-    far end of the user's tunnel — not on the DeepTutor Web origin, so the
+-    request carries no session and the per-user service instance behind
+-    :func:`get_codex_oauth_service` cannot be resolved from it. Resolving it
+-    anyway would land every callback on the default root and strand every
+-    non-administrator mid-login.
+-
+-    The OAuth ``state`` is the identity instead: it is a secret this process
+-    minted for exactly one login, and it is compared in constant time. That is
+-    already the trust model the loopback listener uses.
+-    """
+-    for service in list(_SERVICE_INSTANCES.values()):
+-        if service.awaits_callback_state(state):
+-            await service.receive_callback(code, state, error)
+-            return
+-    if any(service.awaits_callback() for service in list(_SERVICE_INSTANCES.values())):
+-        raise CodexAuthError(
+-            "state_mismatch",
+-            "Codex sign-in returned an invalid state.",
+-            400,
+-        )
+-    raise CodexAuthError(
+-        "login_not_active",
+-        "Codex sign-in is not waiting for a callback.",
+-        409,
+-    )
++    raise CodexAuthError("disabled", "Account login is disabled in StudyPilot.", 403)
+ 
+ 
+ __all__ = [
